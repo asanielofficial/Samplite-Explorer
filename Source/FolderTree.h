@@ -9,6 +9,7 @@ struct FolderState
     juce::File selected;                    // empty means all folders
     std::map<juce::String, bool> openness;  // remembered across rescans
     std::function<void()> onSelect;
+    std::function<void (juce::File)> onMenu;  // right-click on a folder
 };
 
 class FolderNode : public juce::TreeViewItem
@@ -63,10 +64,10 @@ public:
         const int textWidth = juce::jmin (w, getItemWidth());
         if (isSelected())
         {
-            g.setColour (classic::navy);
+            g.setColour (classic::pal().selection);
             g.fillRect (0, 1, textWidth, h - 2);
         }
-        g.setColour (isSelected() ? classic::white : classic::dark);
+        g.setColour (isSelected() ? classic::pal().selectionText : classic::pal().text);
         g.setFont (classic::font());
         g.drawText (label(), 4, 0, w - 4, h, juce::Justification::centredLeft);
     }
@@ -84,6 +85,28 @@ public:
     }
 
     const juce::File& getFolder() const { return folder; }
+
+    void itemClicked (const juce::MouseEvent& e) override
+    {
+        if (e.mods.isPopupMenu() && state.onMenu) state.onMenu (folder);
+    }
+
+    // Visits this node and everything below it.
+    void visit (const std::function<void (FolderNode&)>& f)
+    {
+        f (*this);
+        for (int i = 0; i < getNumSubItems(); ++i)
+            static_cast<FolderNode*> (getSubItem (i))->visit (f);
+    }
+
+    FolderNode* find (const juce::File& dir)
+    {
+        if (folder == dir) return this;
+        for (int i = 0; i < getNumSubItems(); ++i)
+            if (auto* found = static_cast<FolderNode*> (getSubItem (i))->find (dir))
+                return found;
+        return nullptr;
+    }
 
 private:
     FolderState& state;

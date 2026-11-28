@@ -1,6 +1,8 @@
 // Background folder scanner with an on-disk cache of analysis results.
 #pragma once
 #include <juce_audio_formats/juce_audio_formats.h>
+#include <atomic>
+#include <deque>
 #include <map>
 #include "Analysis.h"
 #include "Detect.h"
@@ -22,6 +24,27 @@ public:
     ~Library() override { stopThread (10000); saveCache(); }
 
     juce::AudioFormatManager formats;
+
+    struct Options
+    {
+        bool subfolders = true, presets = true, hiddenFiles = false,
+             bpm = true, key = true, tuning = true;
+        int seconds = 120;
+
+        // Added to the cache stamp, so changed analysis settings re-analyse. Empty for the defaults.
+        juce::String analysisTag() const
+        {
+            if (bpm && key && tuning && seconds == 120) return {};
+            return ":" + juce::String ((int) bpm) + juce::String ((int) key) + juce::String ((int) tuning)
+                     + ":" + juce::String (seconds);
+        }
+    };
+
+    void setOptions (const Options& o)
+    {
+        const juce::ScopedLock sl (lock);
+        options = o;
+    }
 
     static juce::File dataFolder()
     {
@@ -58,9 +81,35 @@ public:
     void scan (const juce::Array<juce::File>& folders)
     {
         stopThread (10000);
-        { const juce::ScopedLock sl (lock); pending.clear(); }
-        roots = folders;
+        {
+            const juce::ScopedLock sl (lock);
+            pending.clear();
+            jobs.clear();
+            for (auto& f : folders) jobs.push_back ({ f, false });
+            busy = true;
+        }
         startThread();
+    }
+
+    // Queues one folder behind anything already running. force ignores the cache.
+    void rescanFolder (const juce::File& folder, bool force)
+    {
+        {
+            const juce::ScopedLock sl (lock);
+            jobs.push_back ({ folder, force });
+            if (busy) return; // the running thread will pick it up
+            busy = true;
+        }
+        stopThread (10000); // let a finishing thread exit
+        startThread();
+    }
+
+    void clearCache()
+    {
+        stopThread (10000);
+        busy = false;
+        cache.clear();
+        dataFolder().getChildFile ("cache.xml").deleteFile();
     }
 
     std::vector<Item> drain()
@@ -71,17 +120,24 @@ public:
         return out;
     }
 
-    bool isScanning() const { return isThreadRunning(); }
+    bool isScanning() const { return busy; }
 
     // Reads one file now, bypassing the cache. Safe to call while a scan runs.
     Item describe (const juce::File& file)
     {
-        return presets::isPresetFile (file) ? readPreset (file) : readSample (file);
+        return presets::isPresetFile (file) ? readPreset (file) : readSample (file, currentOptions());
     }
 
 private:
     static constexpr int engineVersion = 2; // bump when detection changes
     struct Cached { juce::String stamp; Item item; };
+    struct Job { juce::File folder; bool force; };
+
+    Options currentOptions() const
+    {
+        const juce::ScopedLock sl (lock);
+        return options;
+    }
 
     void saveCache() const
     {
@@ -109,27 +165,43 @@ private:
 
     void run() override
     {
-        juce::StringArray seen;
-        for (auto& root : roots)
-            for (const auto& entry : juce::RangedDirectoryIterator (root, true, "*", juce::File::findFiles))
+        while (! threadShouldExit())
+        {
+            Job job;
             {
-                if (threadShouldExit()) return;
-                const auto file = entry.getFile();
-                const bool preset = presets::isPresetFile (file);
-                if (file.getFileName().startsWithChar ('.')
-                     || (! preset && formats.findFormatForFileExtension (file.getFileExtension()) == nullptr))
-                    continue;
-
-                const auto path = file.getFullPathName();
-                const auto stamp = juce::String (entry.getFileSize()) + ":"
-                                 + juce::String (entry.getModificationTime().toMilliseconds());
-                auto found = cache.find (path);
-                if (found == cache.end() || found->second.stamp != stamp)
-                    found = cache.insert_or_assign (path, Cached { stamp, preset ? readPreset (file)
-                                                                                : readSample (file) }).first;
                 const juce::ScopedLock sl (lock);
-                pending.push_back (found->second.item);
+                if (jobs.empty()) { busy = false; return; }
+                job = jobs.front();
+                jobs.pop_front();
             }
+            scanFolder (job, currentOptions());
+        }
+    }
+
+    void scanFolder (const Job& job, const Options& o)
+    {
+        const int what = juce::File::findFiles | (o.hiddenFiles ? 0 : juce::File::ignoreHiddenFiles);
+        for (const auto& entry : juce::RangedDirectoryIterator (job.folder, o.subfolders, "*", what))
+        {
+            if (threadShouldExit()) return;
+            const auto file = entry.getFile();
+            const bool preset = presets::isPresetFile (file);
+            if ((! o.hiddenFiles && file.getFileName().startsWithChar ('.'))
+                 || (preset && ! o.presets)
+                 || (! preset && formats.findFormatForFileExtension (file.getFileExtension()) == nullptr))
+                continue;
+
+            const auto path = file.getFullPathName();
+            const auto stamp = juce::String (entry.getFileSize()) + ":"
+                             + juce::String (entry.getModificationTime().toMilliseconds())
+                             + (preset ? juce::String() : o.analysisTag());
+            auto found = cache.find (path);
+            if (job.force || found == cache.end() || found->second.stamp != stamp)
+                found = cache.insert_or_assign (path, Cached { stamp, preset ? readPreset (file)
+                                                                            : readSample (file, o) }).first;
+            const juce::ScopedLock sl (lock);
+            pending.push_back (found->second.item);
+        }
     }
 
     static Item readPreset (const juce::File& file)
@@ -144,7 +216,7 @@ private:
         return it;
     }
 
-    Item readSample (const juce::File& file)
+    Item readSample (const juce::File& file, const Options& o)
     {
         Item it;
         it.file = file;
@@ -163,8 +235,8 @@ private:
                    << "Channels: " << (int) reader->numChannels << "\n"
                    << "Bit depth: " << (int) reader->bitsPerSample << "\n";
 
-        // Analyse at most two minutes, mixed to mono. Tuning only needs 30 seconds.
-        const int n = (int) juce::jmin (reader->lengthInSamples, (juce::int64) (reader->sampleRate * 120.0));
+        // Mixed to mono. Tuning only needs the first 30 seconds.
+        const int n = (int) juce::jmin (reader->lengthInSamples, (juce::int64) (reader->sampleRate * o.seconds));
         if (n <= 0) return it;
         juce::AudioBuffer<float> buffer (juce::jmin (2, (int) reader->numChannels), n);
         reader->read (&buffer, 0, n, 0, true, true);
@@ -174,18 +246,18 @@ private:
             buffer.applyGain (0, 0, n, 0.5f);
         }
         auto* mono = buffer.getReadPointer (0);
-        if (it.tuning <= 0) // tuning first: the key detector uses it
+        if (o.tuning && it.tuning <= 0) // tuning first: the key detector uses it
         {
             it.tuning = analysis::detectTuning (mono, juce::jmin (n, (int) (reader->sampleRate * 30.0)),
                                                 reader->sampleRate);
             it.tuningGuessed = it.tuning > 0;
         }
-        if (it.bpm <= 0)
+        if (o.bpm && it.bpm <= 0)
         {
             it.bpm = detect::bpm (mono, n, reader->sampleRate);
             it.bpmGuessed = it.bpm > 0;
         }
-        if (it.key < 0 && it.seconds >= 1.0) // short one-shots rarely have a key
+        if (o.key && it.key < 0 && it.seconds >= 1.0) // short one-shots rarely have a key
         {
             it.key = detect::key (mono, n, reader->sampleRate, it.tuning);
             it.keyGuessed = it.key >= 0;
@@ -193,7 +265,9 @@ private:
         return it;
     }
 
-    juce::Array<juce::File> roots;
+    std::deque<Job> jobs;
+    Options options;
+    std::atomic<bool> busy { false };
     std::map<juce::String, Cached> cache; // only touched by the scanner while it runs
     std::vector<Item> pending;
     juce::CriticalSection lock;

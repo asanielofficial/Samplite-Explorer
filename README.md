@@ -44,7 +44,7 @@ may warn. On Windows choose More info > Run anyway; on macOS allow it under
 System Settings > Privacy & Security.
 
 To build an installer locally, build in `build/` first, then run `bash installer/linux.sh`,
-`bash installer/macos.sh`, or on Windows `ISCC /DAppVersion=1.2.0 installer\windows.iss`
+`bash installer/macos.sh`, or on Windows `ISCC /DAppVersion=1.3.0 installer\windows.iss`
 (needs [Inno Setup 6](https://jrsoftware.org/isinfo.php)). Output goes to `dist/`.
 
 ## Use
@@ -59,6 +59,14 @@ To build an installer locally, build in `build/` first, then run `bash installer
   **F2** renames, **Delete** moves to the Recycle Bin or Trash (after asking). On Linux the folder opens
   without the file highlighted.
 - **Help > About** lists the supported file formats.
+- **Folder menus:** right-click a folder in the sidebar, or use **Folder Actions**, to rescan or
+  re-analyze just that folder, open it, copy its path, expand or collapse it, or remove it from the library.
+- **Options > Preferences** (Ctrl+, or Cmd+,) has tabs for General, View, Themes, Playback, Library and Analysis.
+- **Themes:** Windows Classic, Luna (XP style) and Aero (7 style), also under **Options > Theme**.
+  Each has a light and a dark version: choose **Light** or **Dark** above the theme list, or tick
+  **Options > Dark Mode**.
+- **Volume** (bottom right): shown in decibels from silent to +6 dB. Drag or use the mouse wheel,
+  double-click for 0 dB, or press **Mute**. Levels above 0 dB can distort loud samples.
 - Drag a row out of the window into your DAW, synth or file manager. Files are copied or referenced, never moved.
 - Filter by text, type, BPM range and key. Click column headers to sort, including by tuning.
 

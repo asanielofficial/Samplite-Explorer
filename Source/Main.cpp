@@ -6,6 +6,9 @@
 #include "FileTable.h"
 #include "FileActions.h"
 #include "Library.h"
+#include "Prefs.h"
+#include "PreferencesDialog.h"
+#include "VolumeControl.h"
 
 using classic::bevel;
 
@@ -36,13 +39,13 @@ public:
     void paint (juce::Graphics& g) override
     {
         auto r = getLocalBounds();
-        g.fillAll (classic::white);
+        g.fillAll (classic::pal().window);
         const auto inner = r.reduced (4);
         g.setFont (classic::font());
         if (audio && thumbnail.getTotalLength() > 0)
         {
             const double length = thumbnail.getTotalLength();
-            g.setColour (classic::navy);
+            g.setColour (classic::pal().wave);
             thumbnail.drawChannels (g, inner, 0.0, length, 0.95f);
             g.setColour (juce::Colours::red);
             const double pos = transport.getCurrentPosition() / length;
@@ -51,7 +54,7 @@ public:
         }
         else
         {
-            g.setColour (classic::dark);
+            g.setColour (classic::pal().text);
             g.drawFittedText (text, inner.reduced (4), juce::Justification::topLeft, 8, 1.0f);
         }
         bevel (g, r, true);
@@ -86,24 +89,29 @@ class MainComponent : public juce::Component,
                       private juce::Timer
 {
     enum Column { nameCol = 1, typeCol, lengthCol, bpmCol, keyCol, tuningCol, folderCol };
-    enum Command { addCmd = 1, removeCmd, rescanCmd, quitCmd, autoCmd, loopCmd, aboutCmd };
+    enum Command { addCmd = 1, removeCmd, rescanCmd, quitCmd, autoCmd, loopCmd, aboutCmd, prefsCmd, darkCmd,
+                   themeCmd = 100 };
 
 public:
-    explicit MainComponent (const juce::StringArray& args)
+    MainComponent (const juce::StringArray& args, classic::Look& lookToUse) : look (lookToUse)
     {
         juce::PropertiesFile::Options options;
         options.applicationName = "settings";
         settings = std::make_unique<juce::PropertiesFile> (Library::dataFolder().getChildFile ("settings.xml"), options);
 
-        deviceManager.initialiseWithDefaultDevices (0, 2);
+        prefs.load (*settings);
+        look.applyTheme (prefs.theme, prefs.darkMode);
+        const auto audioState = juce::XmlDocument::parse (settings->getValue ("audio"));
+        deviceManager.initialise (0, 2, audioState.get(), true);
         deviceManager.addAudioCallback (&player);
         player.setSource (&transport);
         readAhead.startThread();
 
         for (auto* c : std::initializer_list<juce::Component*> { &menu, &addButton, &search, &typeBox, &keyBox,
                  &bpmMin, &bpmMax, &folderTree, &table, &preview, &playButton, &stopButton, &autoPlay,
-                 &loop, &volume, &searchLabel, &bpmLabel, &toLabel, &status })
+                 &loop, &volume, &searchLabel, &bpmLabel, &toLabel, &status, &folderButton })
             addAndMakeVisible (c);
+        folderButton.onClick = [this] { showFolderMenu (folderState.selected, &folderButton); };
 
         menu.setModel (this);
         addButton.onClick = [this] { chooseFolder(); };
@@ -120,21 +128,25 @@ public:
 
         typeBox.addItemList ({ "All files", "Samples", "Presets", "Serum", "Vital", "Other VST" }, 1);
         keyBox.addItem ("Any key", 1);
-        keyBox.addItemList (analysis::keyNames(), 2);
         for (auto* b : { &typeBox, &keyBox })
         {
             b->setSelectedId (1, juce::dontSendNotification);
             b->onChange = [this] { applyFilter(); };
         }
 
-        autoPlay.setToggleState (settings->getBoolValue ("auto", true), juce::dontSendNotification);
-        loop.setToggleState (settings->getBoolValue ("loop", false), juce::dontSendNotification);
-        loop.onClick = [this] { if (source != nullptr) source->setLooping (loop.getToggleState()); };
-        volume.setSliderStyle (juce::Slider::LinearHorizontal);
-        volume.setTextBoxStyle (juce::Slider::NoTextBox, true, 0, 0);
-        volume.setRange (0.0, 1.0);
-        volume.onValueChange = [this] { transport.setGain ((float) volume.getValue()); };
-        volume.setValue (settings->getDoubleValue ("volume", 0.8), juce::sendNotificationSync);
+        autoPlay.setToggleState (prefs.autoPreview, juce::dontSendNotification);
+        loop.setToggleState (prefs.loop, juce::dontSendNotification);
+        autoPlay.onClick = [this] { prefs.autoPreview = autoPlay.getToggleState(); };
+        loop.onClick = [this]
+        {
+            prefs.loop = loop.getToggleState();
+            if (source != nullptr) source->setLooping (prefs.loop);
+        };
+        volume.onGainChange = [this] (float gain) { transport.setGain (gain); };
+        // "volume" is the linear level saved by earlier versions.
+        const auto oldLevel = (float) settings->getDoubleValue ("volume", 0.8);
+        volume.restore (settings->getDoubleValue ("volumeDb", juce::Decibels::gainToDecibels (oldLevel, -60.0f)),
+                        settings->getBoolValue ("muted"));
 
         auto& header = table.getHeader();
         const std::pair<const char*, int> columns[] = { { "Name", 220 }, { "Type", 80 }, { "Length", 65 },
@@ -145,20 +157,18 @@ public:
         table.setModel (this);
         table.onCursorMoved = [this] (int row) { previewRow (row); };
         table.onRename = [this] { renameSelected(); };
-        table.setRowHeight (18);
         table.setHeaderHeight (20);
         table.setOutlineThickness (2);
-        table.setColour (juce::ListBox::outlineColourId, juce::Colours::transparentBlack);
         table.getViewport()->getVerticalScrollBar().setAutoHide (false);
         folderState.onSelect = [this] { applyFilter(); };
-        folderTree.setColour (juce::TreeView::backgroundColourId, classic::white);
-        folderTree.setColour (juce::TreeView::linesColourId, classic::shadow);
+        folderState.onMenu = [this] (juce::File f) { showFolderMenu (f, nullptr); };
         folderTree.setDefaultOpenness (false);
         folderTree.setRootItem (&allFolders);
         allFolders.setOpen (true);
         for (auto* l : { &searchLabel, &bpmLabel, &toLabel, &status }) l->setFont (classic::font());
         // Keep Space for play/stop rather than clicking whichever button was used last.
-        for (auto* b : std::initializer_list<juce::Component*> { &addButton, &playButton, &stopButton, &autoPlay, &loop })
+        for (auto* b : std::initializer_list<juce::Component*> { &addButton, &playButton, &stopButton, &autoPlay, &loop,
+                                                                    &folderButton })
             b->setWantsKeyboardFocus (false);
 
         library.loadCache();
@@ -168,6 +178,14 @@ public:
         for (auto& path : saved)
             if (juce::File::isAbsolutePath (path) && juce::File (path).isDirectory())
                 roots.addIfNotAlreadyThere (juce::File (path));
+        if (prefs.rememberFolder)
+        {
+            const auto last = settings->getValue ("selected");
+            if (juce::File::isAbsolutePath (last) && juce::File (last).isDirectory())
+                folderState.selected = juce::File (last);
+        }
+        applyView();
+        library.setOptions (libraryOptions());
         rescan();
 
         setSize (900, 600);
@@ -176,9 +194,14 @@ public:
 
     ~MainComponent() override
     {
-        settings->setValue ("auto", autoPlay.getToggleState());
-        settings->setValue ("loop", loop.getToggleState());
-        settings->setValue ("volume", volume.getValue());
+        prefsWindow.reset();
+        readColumnVisibility();
+        prefs.save (*settings);
+        settings->setValue ("selected", folderState.selected.getFullPathName());
+        if (auto state = deviceManager.createStateXml())
+            settings->setValue ("audio", state.get());
+        settings->setValue ("volumeDb", volume.getDecibels());
+        settings->setValue ("muted", volume.isMuted());
         settings->saveIfNeeded();
         menu.setModel (nullptr);
         folderTree.setRootItem (nullptr);
@@ -187,13 +210,30 @@ public:
         deviceManager.removeAudioCallback (&player);
     }
 
+    juce::String savedWindowState() const
+    {
+        return prefs.rememberWindow ? settings->getValue ("window") : juce::String();
+    }
+
+    void storeWindowState (const juce::String& state) { settings->setValue ("window", state); }
+
+    void lookAndFeelChanged() override
+    {
+        for (auto* e : { &search, &bpmMin, &bpmMax })
+        {
+            e->setColour (juce::TextEditor::textColourId, classic::pal().text);
+            e->applyColourToAllText (classic::pal().text);
+        }
+        repaint();
+    }
+
     void paint (juce::Graphics& g) override
     {
-        g.fillAll (classic::face);
+        g.fillAll (classic::pal().face);
         for (int y : { 20, 54 }) // etched separators
         {
-            g.setColour (classic::shadow); g.fillRect (0, y, getWidth(), 1);
-            g.setColour (classic::white);  g.fillRect (0, y + 1, getWidth(), 1);
+            g.setColour (classic::pal().shadow); g.fillRect (0, y, getWidth(), 1);
+            g.setColour (classic::pal().edge);  g.fillRect (0, y + 1, getWidth(), 1);
         }
         bevel (g, status.getBounds().expanded (2, 1), true);
     }
@@ -232,15 +272,18 @@ public:
         transportRow.removeFromLeft (12);
         autoPlay.setBounds (transportRow.removeFromLeft (110));
         loop.setBounds (transportRow.removeFromLeft (70));
-        volume.setBounds (transportRow.removeFromRight (140));
+        volume.setBounds (transportRow.removeFromRight (juce::jmin (350, transportRow.getWidth() - 8)));
         preview.setBounds (r.removeFromBottom (130).withTrimmedTop (5));
-        folderTree.setBounds (r.removeFromLeft (190).reduced (2));
+        auto sidebar = r.removeFromLeft (190);
+        folderButton.setBounds (sidebar.removeFromTop (22));
+        folderTree.setBounds (sidebar.withTrimmedTop (3).reduced (2));
         r.removeFromLeft (5);
         table.setBounds (r);
     }
 
     bool keyPressed (const juce::KeyPress& key) override
     {
+        if (key == juce::KeyPress (',', juce::ModifierKeys::commandModifier, 0)) { openPreferences(); return true; }
         if (key != juce::KeyPress::spaceKey) return false;
         if (transport.isPlaying()) transport.stop();
         else play();
@@ -283,31 +326,40 @@ private:
 
     void paintRowBackground (juce::Graphics& g, int, int, int, bool selected) override
     {
-        g.fillAll (selected ? classic::navy : classic::white);
+        g.fillAll (selected ? classic::pal().selection : classic::pal().window);
     }
 
     void paintCell (juce::Graphics& g, int row, int column, int w, int h, bool selected) override
     {
         if (! juce::isPositiveAndBelow (row, (int) visible.size())) return;
-        g.setColour (selected ? classic::white : classic::dark);
+        g.setColour (selected ? classic::pal().selectionText : classic::pal().text);
         g.setFont (classic::font());
         g.drawText (cellText (items[visible[(size_t) row]], column), 6, 0, w - 8, h,
                     juce::Justification::centredLeft);
     }
 
-    static juce::String cellText (const Item& it, int column)
+    juce::String keyName (int key) const
     {
+        if (! prefs.camelot) return analysis::keyNames()[key];
+        const bool minor = key >= 12;
+        const int root = minor ? (key + 3) % 12 : key % 12; // minor keys share the relative major's number
+        return juce::String ((root * 7 + 7) % 12 + 1) + (minor ? "A" : "B");
+    }
+
+    juce::String cellText (const Item& it, int column) const
+    {
+        const juce::String mark (prefs.showEstimateMarks ? "~" : "");
         switch (column)
         {
             case nameCol:   return it.name;
             case typeCol:   return it.type;
             case lengthCol: return it.isPreset || it.seconds <= 0 ? juce::String()
                                  : juce::String (it.seconds, 2) + " s";
-            case bpmCol:    return it.bpm > 0 ? (it.bpmGuessed ? "~" : "") + juce::String (juce::roundToInt (it.bpm))
+            case bpmCol:    return it.bpm > 0 ? (it.bpmGuessed ? mark : juce::String()) + juce::String (juce::roundToInt (it.bpm))
                                               : juce::String();
-            case keyCol:    return it.key >= 0 ? (it.keyGuessed ? "~" : "") + analysis::keyNames()[it.key]
+            case keyCol:    return it.key >= 0 ? (it.keyGuessed ? mark : juce::String()) + keyName (it.key)
                                                : juce::String();
-            case tuningCol: return it.tuning > 0 ? (it.tuningGuessed ? "~" : "") + juce::String (juce::roundToInt (it.tuning)) + " Hz"
+            case tuningCol: return it.tuning > 0 ? (it.tuningGuessed ? mark : juce::String()) + juce::String (juce::roundToInt (it.tuning)) + " Hz"
                                                   : juce::String();
             case folderCol: return it.file.getParentDirectory().getFileName();
             default:        return {};
@@ -468,6 +520,7 @@ private:
     {
         const auto files = selectedFiles();
         if (files.isEmpty()) return;
+        if (! prefs.confirmDelete) { deleteFiles (files); return; }
        #if JUCE_WINDOWS
         const juce::String bin = "Recycle Bin";
        #else
@@ -651,6 +704,201 @@ private:
         applyFilter();
     }
 
+    Library::Options libraryOptions() const
+    {
+        Library::Options o;
+        o.subfolders = prefs.subfolders;
+        o.presets = prefs.presets;
+        o.hiddenFiles = prefs.hiddenFiles;
+        o.bpm = prefs.analyseBpm;
+        o.key = prefs.analyseKey;
+        o.tuning = prefs.analyseTuning;
+        o.seconds = prefs.analyseSeconds;
+        return o;
+    }
+
+    // Applies everything that only affects how things look.
+    void applyView()
+    {
+        auto& header = table.getHeader();
+        header.setColumnVisible (typeCol, prefs.showType);
+        header.setColumnVisible (lengthCol, prefs.showLength);
+        header.setColumnVisible (bpmCol, prefs.showBpm);
+        header.setColumnVisible (keyCol, prefs.showKey);
+        header.setColumnVisible (tuningCol, prefs.showTuning);
+        header.setColumnVisible (folderCol, prefs.showFolder);
+        table.setRowHeight (prefs.rowHeight);
+
+        const int selectedKey = juce::jmax (1, keyBox.getSelectedId());
+        keyBox.clear (juce::dontSendNotification);
+        keyBox.addItem ("Any key", 1);
+        for (int k = 0; k < 24; ++k) keyBox.addItem (keyName (k), k + 2);
+        keyBox.setSelectedId (selectedKey, juce::dontSendNotification);
+        table.repaint();
+    }
+
+    // The header's own right-click menu can hide columns too.
+    void readColumnVisibility()
+    {
+        const auto& header = table.getHeader();
+        prefs.showType = header.isColumnVisible (typeCol);
+        prefs.showLength = header.isColumnVisible (lengthCol);
+        prefs.showBpm = header.isColumnVisible (bpmCol);
+        prefs.showKey = header.isColumnVisible (keyCol);
+        prefs.showTuning = header.isColumnVisible (tuningCol);
+        prefs.showFolder = header.isColumnVisible (folderCol);
+    }
+
+    void applyTheme()
+    {
+        look.applyTheme (prefs.theme, prefs.darkMode);
+        auto& desktop = juce::Desktop::getInstance();
+        for (int i = desktop.getNumComponents(); --i >= 0;)
+        {
+            desktop.getComponent (i)->sendLookAndFeelChange();
+            desktop.getComponent (i)->repaint();
+        }
+    }
+
+    void applyPreferences (const Prefs& next)
+    {
+        const auto before = libraryOptions();
+        const bool themeChanged = next.theme != prefs.theme || next.darkMode != prefs.darkMode;
+        prefs = next;
+        autoPlay.setToggleState (prefs.autoPreview, juce::dontSendNotification);
+        loop.setToggleState (prefs.loop, juce::dontSendNotification);
+        if (source != nullptr) source->setLooping (prefs.loop);
+        applyView();
+        if (themeChanged) applyTheme();
+
+        const auto after = libraryOptions();
+        library.setOptions (after);
+        if (before.subfolders != after.subfolders || before.presets != after.presets
+             || before.hiddenFiles != after.hiddenFiles || before.analysisTag() != after.analysisTag())
+            rescan();
+        else
+            applyFilter();
+        prefs.save (*settings);
+        settings->saveIfNeeded();
+    }
+
+    void openPreferences()
+    {
+        if (prefsWindow != nullptr) { prefsWindow->toFront (true); return; }
+        readColumnVisibility();
+        preferences::Callbacks callbacks;
+        juce::Component::SafePointer<MainComponent> safe (this);
+        callbacks.apply = [safe] (const Prefs& p) { if (safe != nullptr) safe->applyPreferences (p); };
+        callbacks.clearCache = [safe]
+        {
+            if (safe == nullptr) return;
+            safe->library.clearCache();
+            safe->rescan();
+        };
+        callbacks.close = [safe] // later, so the window is not deleted from inside its own button
+        {
+            juce::MessageManager::callAsync ([safe]
+            {
+                if (safe == nullptr) return;
+                safe->prefsWindow.reset();
+                if (auto* top = safe->getTopLevelComponent()) top->toFront (true); // take the keyboard back
+                safe->table.grabKeyboardFocus();
+            });
+        };
+        prefsWindow = std::make_unique<preferences::Window> (prefs, deviceManager, std::move (callbacks), *this);
+    }
+
+    // Menu for a sidebar folder; an empty File means "(All folders)".
+    void showFolderMenu (const juce::File& folder, juce::Component* anchor)
+    {
+        const bool all = folder == juce::File();
+       #if JUCE_WINDOWS
+        const juce::String openText = "Open in Explorer";
+       #elif JUCE_MAC
+        const juce::String openText = "Open in Finder";
+       #else
+        const juce::String openText = "Open in File Manager";
+       #endif
+        juce::PopupMenu m;
+        m.addSectionHeader (all ? juce::String ("All folders") : folder.getFileName());
+        m.addItem (1, all ? "Rescan All" : "Rescan This Folder", ! roots.isEmpty());
+        m.addItem (2, all ? "Re-analyze All" : "Re-analyze This Folder", ! roots.isEmpty());
+        m.addSeparator();
+        if (! all)
+        {
+            m.addItem (3, openText);
+            m.addItem (4, "Copy Folder Path");
+            m.addSeparator();
+        }
+        m.addItem (5, "Expand All");
+        m.addItem (6, "Collapse All");
+        m.addSeparator();
+        m.addItem (7, "Add Folder...");
+        if (! all) m.addItem (8, "Remove from Library", roots.contains (folder));
+
+        auto options = juce::PopupMenu::Options();
+        if (anchor != nullptr) options = options.withTargetComponent (anchor);
+        m.showMenuAsync (options, [safe = juce::Component::SafePointer<MainComponent> (this), folder] (int choice)
+        {
+            if (safe != nullptr) safe->folderCommand (folder, choice);
+        });
+    }
+
+    void folderCommand (const juce::File& folder, int choice)
+    {
+        const bool all = folder == juce::File();
+        if (choice == 1 || choice == 2)
+        {
+            const bool force = choice == 2;
+            if (! all) rescanFolder (folder, force);
+            else
+            {
+                if (force) library.clearCache();
+                rescan();
+            }
+        }
+        else if (choice == 3)
+        {
+            if (! folder.isDirectory()) warn ("Open Folder", "This folder no longer exists.");
+            else if (folder.hasFileExtension ("app")) folder.revealToUser(); // never launch a bundle
+            else folder.startAsProcess();
+        }
+        else if (choice == 4) juce::SystemClipboard::copyTextToClipboard (folder.getFullPathName());
+        else if (choice == 5 || choice == 6)
+        {
+            if (auto* node = allFolders.find (folder))
+                node->visit ([this, choice] (FolderNode& n) { n.setOpen (choice == 5 || &n == &allFolders); });
+        }
+        else if (choice == 7) chooseFolder();
+        else if (choice == 8 && roots.contains (folder))
+        {
+            roots.removeFirstMatchingValue (folder); // removes from the list only
+            foldersChanged();
+        }
+    }
+
+    void rescanFolder (const juce::File& folder, bool force)
+    {
+        if (! folder.isDirectory()) { rescan(); return; }
+        {
+            const juce::ScopedValueSetter<bool> guard (refreshing, true);
+            table.deselectAllRows(); // row numbers are about to change
+            visible.clear();
+        }
+        releasePreview();
+        for (auto& it : items)
+            if (it.file.isAChildOf (folder)) seen.erase (it.file.getFullPathName());
+        items.erase (std::remove_if (items.begin(), items.end(),
+                                     [&folder] (const Item& it) { return it.file.isAChildOf (folder); }),
+                     items.end());
+        if (folderState.selected.isAChildOf (folder) && ! folderState.selected.isDirectory())
+            folderState.selected = folder;
+        // Rebuild the branch so deleted subfolders disappear.
+        allFolders.visit ([&folder] (FolderNode& n) { if (n.getFolder() == folder) n.clearSubItems(); });
+        library.rescanFolder (folder, force);
+        applyFilter();
+    }
+
     // Only folders that hold sounds or presets (or lead to some) appear in the tree.
     void addToTree (const juce::File& file)
     {
@@ -700,6 +948,14 @@ private:
         {
             m.addItem (autoCmd, "Auto-preview", true, autoPlay.getToggleState());
             m.addItem (loopCmd, "Loop", true, loop.getToggleState());
+            m.addSeparator();
+            juce::PopupMenu themeMenu;
+            for (int i = 0; i < (int) classic::themes().size(); ++i)
+                themeMenu.addItem (themeCmd + i, classic::themes()[(size_t) i].name, true,
+                                   prefs.theme == classic::themes()[(size_t) i].id);
+            m.addItem (darkCmd, "Dark Mode", true, prefs.darkMode);
+            m.addSubMenu ("Theme", themeMenu);
+            m.addItem (prefsCmd, "Preferences...   Ctrl+,");
         }
         else m.addItem (aboutCmd, "About...");
         return m;
@@ -717,11 +973,24 @@ private:
         else if (command == quitCmd) juce::JUCEApplication::getInstance()->systemRequestedQuit();
         else if (command == autoCmd) autoPlay.triggerClick();
         else if (command == loopCmd) loop.triggerClick();
+        else if (command == prefsCmd) openPreferences();
+        else if (command >= themeCmd && command < themeCmd + (int) classic::themes().size())
+        {
+            prefs.theme = classic::themes()[(size_t) (command - themeCmd)].id;
+            applyTheme();
+        }
+        else if (command == darkCmd)
+        {
+            prefs.darkMode = ! prefs.darkMode;
+            applyTheme();
+        }
         else if (command == aboutCmd)
             warn ("About", "Samplite Explorer " APP_VERSION "\n\n" + formatSummary()
                              + "\n\n~ marks an estimated BPM, key or tuning.");
     }
 
+    classic::Look& look;
+    Prefs prefs;
     juce::AudioDeviceManager deviceManager;
     juce::AudioSourcePlayer player;
     juce::TimeSliceThread readAhead { "audio read-ahead" };
@@ -745,30 +1014,52 @@ private:
     juce::ComboBox typeBox, keyBox;
     juce::Label searchLabel { {}, "Search:" }, bpmLabel { {}, "BPM:" }, toLabel { {}, "to" }, status;
     juce::ToggleButton autoPlay { "Auto-preview" }, loop { "Loop" };
-    juce::Slider volume;
+    VolumeControl volume;
+    juce::TooltipWindow tooltips { this, 600 };
     FolderState folderState;
     FolderNode allFolders { folderState, juce::File() };
     juce::TreeView folderTree;
     FileTable table;
     std::unique_ptr<juce::AlertWindow> dialog;
     Preview preview { library.formats, transport };
+    juce::TextButton folderButton { juce::String ("Folder Actions  ") + juce::String::charToString (0x25bc) };
+    std::unique_ptr<preferences::Window> prefsWindow;
 };
 
 class App : public juce::JUCEApplication
 {
     struct Window : public juce::DocumentWindow
     {
-        explicit Window (const juce::StringArray& args)
-            : juce::DocumentWindow ("Samplite Explorer", classic::face, allButtons)
+        Window (const juce::StringArray& args, classic::Look& look)
+            : juce::DocumentWindow ("Samplite Explorer", classic::pal().face, allButtons)
         {
             setUsingNativeTitleBar (false);
             setTitleBarHeight (20);
             setTitleBarTextCentred (false);
-            setContentOwned (new MainComponent (args), true);
+            auto* content = new MainComponent (args, look);
+            setContentOwned (content, true);
             setResizable (true, false);
             setResizeLimits (760, 460, 4000, 3000);
             centreWithSize (getWidth(), getHeight());
+            const auto state = content->savedWindowState();
+            if (state.isNotEmpty()) restoreWindowStateFromString (state);
             setVisible (true);
+        }
+        ~Window() override
+        {
+            if (auto* content = dynamic_cast<MainComponent*> (getContentComponent()))
+                content->storeWindowState (getWindowStateAsString());
+        }
+        void lookAndFeelChanged() override
+        {
+            juce::DocumentWindow::lookAndFeelChanged();
+            setBackgroundColour (classic::pal().face);
+        }
+        // With no control focused (as after closing a dialog) keys arrive here.
+        bool keyPressed (const juce::KeyPress& key) override
+        {
+            auto* content = getContentComponent();
+            return (content != nullptr && content->keyPressed (key)) || juce::DocumentWindow::keyPressed (key);
         }
         void closeButtonPressed() override { JUCEApplication::getInstance()->systemRequestedQuit(); }
     };
@@ -780,7 +1071,7 @@ public:
     void initialise (const juce::String&) override
     {
         juce::LookAndFeel::setDefaultLookAndFeel (&look);
-        window = std::make_unique<Window> (getCommandLineParameterArray());
+        window = std::make_unique<Window> (getCommandLineParameterArray(), look);
     }
 
     void shutdown() override
