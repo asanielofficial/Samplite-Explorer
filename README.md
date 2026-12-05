@@ -59,6 +59,9 @@ To build an installer locally, build in `build/` first, then run `bash installer
   **F2** renames, **Delete** moves to the Recycle Bin or Trash (after asking). On Linux the folder opens
   without the file highlighted.
 - **Help > About** lists the supported file formats.
+- Double-click a preset to open it in the application your system uses for that file type.
+- The **Folder** column can show the path from the folder you added, such as
+  `Sample Library/Cool Samples/Bass`: tick it under **Preferences > View**.
 - **Folder menus:** right-click a folder in the sidebar, or use **Folder Actions**, to rescan or
   re-analyze just that folder, open it, copy its path, expand or collapse it, or remove it from the library.
 - **Options > Preferences** (Ctrl+, or Cmd+,) has tabs for General, View, Themes, Playback, Library and Analysis.

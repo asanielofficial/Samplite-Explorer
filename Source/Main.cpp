@@ -361,9 +361,27 @@ private:
                                                : juce::String();
             case tuningCol: return it.tuning > 0 ? (it.tuningGuessed ? mark : juce::String()) + juce::String (juce::roundToInt (it.tuning)) + " Hz"
                                                   : juce::String();
-            case folderCol: return it.file.getParentDirectory().getFileName();
+            case folderCol: return prefs.folderPath ? folderPathFromRoot (it.file, roots)
+                                                    : it.file.getParentDirectory().getFileName();
             default:        return {};
         }
+    }
+
+    // A long folder path may not fit its column.
+    juce::String getCellTooltip (int row, int column) override
+    {
+        if (column != folderCol || ! prefs.folderPath || ! juce::isPositiveAndBelow (row, (int) visible.size())) return {};
+        return cellText (items[visible[(size_t) row]], column);
+    }
+
+    // Presets have no audio to play, so double-clicking one opens it.
+    void cellDoubleClicked (int row, int, const juce::MouseEvent& e) override
+    {
+        if (e.mods.isPopupMenu() || e.mods.isShiftDown() || e.mods.isCommandDown()
+             || ! juce::isPositiveAndBelow (row, (int) visible.size())) return;
+        const auto& item = items[visible[(size_t) row]];
+        if (item.isPreset && ! item.file.startAsProcess())
+            warn ("Open", "No application could open:\n" + item.file.getFileName());
     }
 
     void sortOrderChanged (int, bool) override { applyFilter(); }
@@ -727,6 +745,11 @@ private:
         header.setColumnVisible (keyCol, prefs.showKey);
         header.setColumnVisible (tuningCol, prefs.showTuning);
         header.setColumnVisible (folderCol, prefs.showFolder);
+        if (widePath != prefs.folderPath) // only on a change, to keep a width the user has dragged
+        {
+            widePath = prefs.folderPath;
+            header.setColumnWidth (folderCol, widePath ? 250 : 110);
+        }
         table.setRowHeight (prefs.rowHeight);
 
         const int selectedKey = juce::jmax (1, keyBox.getSelectedId());
@@ -988,7 +1011,7 @@ private:
     std::set<juce::String> seen;
     juce::StringArray dragFiles;
     juce::File loaded;
-    bool refreshing = false, wasScanning = false;
+    bool refreshing = false, wasScanning = false, widePath = false;
 
     juce::MenuBarComponent menu;
     juce::TextButton addButton { "Add Folder..." }, playButton { "Play" }, stopButton { "Stop" };

@@ -8,7 +8,8 @@ struct Prefs
     bool confirmDelete = true, rememberWindow = true, rememberFolder = true;
     // View
     bool showType = true, showLength = true, showBpm = true, showKey = true, showTuning = true,
-         showFolder = true, showEstimateMarks = true, camelot = false;
+         showFolder = true, folderPath = false,
+         showEstimateMarks = true, camelot = false;
     int rowHeight = 18;
     juce::String theme { "classic" };
     bool darkMode = false;
@@ -32,7 +33,8 @@ struct Prefs
         f ("rememberFolder", s.rememberFolder); f ("showType", s.showType);
         f ("showLength", s.showLength);         f ("showBpm", s.showBpm);
         f ("showKey", s.showKey);               f ("showTuning", s.showTuning);
-        f ("showFolder", s.showFolder);         f ("estimateMarks", s.showEstimateMarks);
+        f ("showFolder", s.showFolder);         f ("folderPath", s.folderPath);
+        f ("estimateMarks", s.showEstimateMarks);
         f ("camelot", s.camelot);               f ("rowHeight", s.rowHeight);
         f ("theme", s.theme);                   f ("darkMode", s.darkMode);
         f ("colour", s.colour);

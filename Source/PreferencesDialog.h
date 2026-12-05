@@ -108,6 +108,7 @@ public:
         view.check ("Tuning", prefs.showTuning);
         view.check ("Folder", prefs.showFolder);
         view.heading ("Display");
+        view.check ("Folder column shows the path from the added folder", prefs.folderPath);
         view.choice ("Row size", { "Compact", "Medium", "Large" }, { 18, 22, 26 }, prefs.rowHeight);
         camelot = prefs.camelot ? 1 : 0;
         view.choice ("Key names", { "Musical (A min)", "Camelot (8A)" }, { 0, 1 }, camelot);

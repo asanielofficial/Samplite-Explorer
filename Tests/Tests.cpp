@@ -99,6 +99,19 @@ int main()
     for (auto& v : noise) v = rng.nextFloat() - 0.5f;
     check (detectTuning (noise.data(), (int) noise.size(), sr) == 0, "tuning: noise left blank");
 
+    {
+        const auto base = juce::File::getSpecialLocation (juce::File::tempDirectory);
+        const auto library = base.getChildFile ("Sample Library");
+        const auto bass = library.getChildFile ("Cool Samples/Bass");
+        check (folderPathFromRoot (bass.getChildFile ("a.wav"), { library }) == "Sample Library/Cool Samples/Bass",
+               "folder path: from the added folder");
+        check (folderPathFromRoot (library.getChildFile ("a.wav"), { library }) == "Sample Library",
+               "folder path: file in the added folder itself");
+        check (folderPathFromRoot (bass.getChildFile ("a.wav"), { bass, library }) == "Sample Library/Cool Samples/Bass",
+               "folder path: outermost of nested folders");
+        check (folderPathFromRoot (bass.getChildFile ("a.wav"), {}) == "Bass", "folder path: no added folder");
+    }
+
     auto dir = juce::File::createTempFile ("presets");
     dir.createDirectory();
     auto vital = dir.getChildFile ("a.vital");

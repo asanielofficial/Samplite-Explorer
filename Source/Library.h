@@ -17,6 +17,25 @@ struct Item
     bool isPreset = false, bpmGuessed = false, keyGuessed = false, tuningGuessed = false;
 };
 
+// The file's folder, starting at the added folder that holds it: "Sample Library/Cool Samples/Bass".
+// If added folders are nested, the outermost one is used.
+inline juce::String folderPathFromRoot (const juce::File& file, const juce::Array<juce::File>& roots)
+{
+    const auto folder = file.getParentDirectory();
+    juce::File root;
+    for (auto& r : roots)
+        if (file.isAChildOf (r) && (root == juce::File() || root.isAChildOf (r)))
+            root = r;
+    if (root == juce::File()) return folder.getFileName();
+
+    auto path = root.getFileName();
+    if (path.isEmpty()) path = root.getFullPathName(); // a whole drive
+    path = path.trimCharactersAtEnd ("/\\");
+    if (folder != root)
+        path << "/" << folder.getRelativePathFrom (root).replaceCharacter (juce::File::getSeparatorChar(), '/');
+    return path;
+}
+
 class Library : private juce::Thread
 {
 public:
