@@ -11,6 +11,13 @@ FetchContent_Declare(JUCE
     GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(JUCE)
 
+# Classic Look (MIT): the themes, as a JUCE module. It needs JUCE to be available first.
+FetchContent_Declare(classiclook
+    GIT_REPOSITORY https://github.com/asanielofficial/Classic-Look.git
+    GIT_TAG 43e1ec79aab6a851025a64ad77a58819e718b899
+    SOURCE_SUBDIR juce)
+FetchContent_MakeAvailable(classiclook)
+
 # Queen Mary DSP library (GPL-2.0-or-later): key detection and beat tracking.
 # It has no CMake build of its own, so only the parts we use are compiled here.
 FetchContent_Declare(qmdsp
@@ -46,7 +53,7 @@ juce_add_gui_app(SampliteExplorer
 target_sources(SampliteExplorer PRIVATE Source/Main.cpp Source/Detect.cpp Source/FileActions.cpp)
 target_compile_definitions(SampliteExplorer PRIVATE ${COMMON_DEFS} APP_VERSION="${PROJECT_VERSION}")
 target_link_libraries(SampliteExplorer
-    PRIVATE qmdsp juce::juce_audio_utils juce::juce_dsp
+    PRIVATE qmdsp classic::classic_look juce::juce_audio_utils juce::juce_dsp
     PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
 
 juce_add_console_app(ExplorerTests)
@@ -64,4 +71,5 @@ file(WRITE ${CMAKE_BINARY_DIR}/version.txt "${PROJECT_VERSION}")
 configure_file(THIRD-PARTY.md ${CMAKE_BINARY_DIR}/licenses/THIRD-PARTY.md COPYONLY)
 configure_file(${qmdsp_SOURCE_DIR}/COPYING ${CMAKE_BINARY_DIR}/licenses/QM-DSP-GPL.txt COPYONLY)
 configure_file(${qmdsp_SOURCE_DIR}/ext/kissfft/COPYING ${CMAKE_BINARY_DIR}/licenses/KissFFT.txt COPYONLY)
+configure_file(${classiclook_SOURCE_DIR}/LICENSE ${CMAKE_BINARY_DIR}/licenses/ClassicLook.txt COPYONLY)
 configure_file(${juce_SOURCE_DIR}/LICENSE.md ${CMAKE_BINARY_DIR}/licenses/JUCE.md COPYONLY)

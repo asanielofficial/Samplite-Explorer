@@ -2,7 +2,7 @@
 #pragma once
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <functional>
-#include "ClassicLook.h"
+#include <classic_look/classic_look.h>
 #include "Prefs.h"
 
 namespace preferences
@@ -81,51 +81,6 @@ private:
     juce::Array<int> heights;
 };
 
-// A miniature window drawn in the theme being considered.
-class ThemeSample : public juce::Component
-{
-public:
-    juce::String theme;
-    bool dark = false;
-
-    void paint (juce::Graphics& g) override
-    {
-        const auto* p = &classic::find (theme, dark);
-
-        auto r = getLocalBounds();
-        g.setColour (p->face);
-        g.fillRect (r);
-        auto title = r.removeFromTop (22);
-        g.setGradientFill (p->style == classic::Style::bevel
-                               ? juce::ColourGradient::horizontal (p->title1, 0.0f, p->title2, (float) getWidth())
-                               : juce::ColourGradient::vertical (p->title1, 0.0f, p->title2, 22.0f));
-        g.fillRect (title);
-        g.setFont (classic::font (true));
-        g.setColour (p->titleText);
-        g.drawText ("Sample window", title.reduced (6, 0), juce::Justification::centredLeft);
-
-        r.reduce (8, 8);
-        auto bottom = r.removeFromBottom (24);
-        g.setColour (p->window);
-        g.fillRect (r);
-        classic::bevel (g, r, true, *p);
-        auto list = r.reduced (3);
-        g.setFont (classic::font());
-        for (int i = 0; i < 3 && list.getHeight() >= 16; ++i)
-        {
-            auto row = list.removeFromTop (16);
-            if (i == 1) { g.setColour (p->selection); g.fillRect (row); }
-            g.setColour (i == 1 ? p->selectionText : p->text);
-            g.drawText (juce::StringArray { "kick.wav", "snare.wav", "pad_Am.wav" }[i], row.reduced (4, 0),
-                        juce::Justification::centredLeft);
-        }
-        const auto button = bottom.withTrimmedTop (4).removeFromLeft (70);
-        classic::raised (g, button, false, false, *p);
-        g.setColour (p->text);
-        g.drawText ("Button", button, juce::Justification::centred);
-    }
-};
-
 struct Callbacks
 {
     std::function<void (const Prefs&)> apply;
@@ -157,28 +112,6 @@ public:
         camelot = prefs.camelot ? 1 : 0;
         view.choice ("Key names", { "Musical (A min)", "Camelot (8A)" }, { 0, 1 }, camelot);
         view.check ("Mark estimated values with ~", prefs.showEstimateMarks);
-
-        themesPage.heading ("Mode");
-        for (bool dark : { false, true })
-        {
-            auto* b = static_cast<juce::ToggleButton*> (themesPage.add (new juce::ToggleButton (dark ? "Dark" : "Light"), 22));
-            b->setRadioGroupId (2);
-            b->setToggleState (prefs.darkMode == dark, juce::dontSendNotification);
-            b->onClick = [this, dark] { prefs.darkMode = dark; sample->dark = dark; sample->repaint(); };
-        }
-        themesPage.heading ("Theme");
-        for (auto& t : classic::themes())
-        {
-            auto* b = static_cast<juce::ToggleButton*> (themesPage.add (new juce::ToggleButton (t.name), 22));
-            b->setRadioGroupId (1);
-            b->setToggleState (prefs.theme == t.id, juce::dontSendNotification);
-            const juce::String id (t.id);
-            b->onClick = [this, id] { prefs.theme = id; sample->theme = id; sample->repaint(); };
-        }
-        sample = new ThemeSample();
-        sample->theme = prefs.theme;
-        sample->dark = prefs.darkMode;
-        themesPage.add (sample, 130);
 
         playback.heading ("Preview");
         playback.check ("Play a sample as soon as it is selected", prefs.autoPreview);
@@ -253,6 +186,7 @@ private:
     void apply()
     {
         prefs.camelot = camelot == 1;
+        prefs.setThemeChoice (theme);
         callbacks.apply (prefs);
     }
 
@@ -262,8 +196,9 @@ private:
     juce::AudioDeviceSelectorComponent audio;
     juce::Viewport audioView;
     juce::OwnedArray<juce::Component> cacheButtons;
-    Page general, view, themesPage, playback, libraryPage, analysisPage;
-    ThemeSample* sample = nullptr;
+    Page general, view, playback, libraryPage, analysisPage;
+    classic::ThemeChoice theme { prefs.themeChoice() }; // edited by the Themes tab
+    classic::ThemeTab themesPage { theme, { "kick.wav", "snare.wav", "pad_Am.wav" } };
     juce::TabbedComponent tabs { juce::TabbedButtonBar::TabsAtTop };
     juce::TextButton ok { "OK" }, cancel { "Cancel" }, applyButton { "Apply" };
 };

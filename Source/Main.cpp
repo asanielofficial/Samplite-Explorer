@@ -1,7 +1,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
+#include <classic_look/classic_look.h>
 #include <algorithm>
 #include <set>
-#include "ClassicLook.h"
 #include "FolderTree.h"
 #include "FileTable.h"
 #include "FileActions.h"
@@ -90,7 +90,7 @@ class MainComponent : public juce::Component,
 {
     enum Column { nameCol = 1, typeCol, lengthCol, bpmCol, keyCol, tuningCol, folderCol };
     enum Command { addCmd = 1, removeCmd, rescanCmd, quitCmd, autoCmd, loopCmd, aboutCmd, prefsCmd, darkCmd,
-                   themeCmd = 100 };
+                   themeCmd = 100, colourCmd = 200 };
 
 public:
     MainComponent (const juce::StringArray& args, classic::Look& lookToUse) : look (lookToUse)
@@ -100,7 +100,7 @@ public:
         settings = std::make_unique<juce::PropertiesFile> (Library::dataFolder().getChildFile ("settings.xml"), options);
 
         prefs.load (*settings);
-        look.applyTheme (prefs.theme, prefs.darkMode);
+        look.applyTheme (prefs.theme, prefs.darkMode, prefs.colour);
         const auto audioState = juce::XmlDocument::parse (settings->getValue ("audio"));
         deviceManager.initialise (0, 2, audioState.get(), true);
         deviceManager.addAudioCallback (&player);
@@ -749,21 +749,12 @@ private:
         prefs.showFolder = header.isColumnVisible (folderCol);
     }
 
-    void applyTheme()
-    {
-        look.applyTheme (prefs.theme, prefs.darkMode);
-        auto& desktop = juce::Desktop::getInstance();
-        for (int i = desktop.getNumComponents(); --i >= 0;)
-        {
-            desktop.getComponent (i)->sendLookAndFeelChange();
-            desktop.getComponent (i)->repaint();
-        }
-    }
+    void applyTheme() { classic::apply (look, prefs.themeChoice()); }
 
     void applyPreferences (const Prefs& next)
     {
         const auto before = libraryOptions();
-        const bool themeChanged = next.theme != prefs.theme || next.darkMode != prefs.darkMode;
+        const bool themeChanged = next.themeChoice() != prefs.themeChoice();
         prefs = next;
         autoPlay.setToggleState (prefs.autoPreview, juce::dontSendNotification);
         loop.setToggleState (prefs.loop, juce::dontSendNotification);
@@ -949,12 +940,7 @@ private:
             m.addItem (autoCmd, "Auto-preview", true, autoPlay.getToggleState());
             m.addItem (loopCmd, "Loop", true, loop.getToggleState());
             m.addSeparator();
-            juce::PopupMenu themeMenu;
-            for (int i = 0; i < (int) classic::themes().size(); ++i)
-                themeMenu.addItem (themeCmd + i, classic::themes()[(size_t) i].name, true,
-                                   prefs.theme == classic::themes()[(size_t) i].id);
-            m.addItem (darkCmd, "Dark Mode", true, prefs.darkMode);
-            m.addSubMenu ("Theme", themeMenu);
+            classic::addMenuItems (m, prefs.themeChoice(), darkCmd, themeCmd, colourCmd);
             m.addItem (prefsCmd, "Preferences...   Ctrl+,");
         }
         else m.addItem (aboutCmd, "About...");
@@ -963,7 +949,13 @@ private:
 
     void menuItemSelected (int command, int) override
     {
-        if (command == addCmd) chooseFolder();
+        auto choice = prefs.themeChoice();
+        if (classic::handleMenuCommand (command, choice, darkCmd, themeCmd, colourCmd))
+        {
+            prefs.setThemeChoice (choice);
+            applyTheme();
+        }
+        else if (command == addCmd) chooseFolder();
         else if (command == removeCmd && roots.contains (folderState.selected))
         {
             roots.removeFirstMatchingValue (folderState.selected); // removes from the list only
@@ -974,16 +966,6 @@ private:
         else if (command == autoCmd) autoPlay.triggerClick();
         else if (command == loopCmd) loop.triggerClick();
         else if (command == prefsCmd) openPreferences();
-        else if (command >= themeCmd && command < themeCmd + (int) classic::themes().size())
-        {
-            prefs.theme = classic::themes()[(size_t) (command - themeCmd)].id;
-            applyTheme();
-        }
-        else if (command == darkCmd)
-        {
-            prefs.darkMode = ! prefs.darkMode;
-            applyTheme();
-        }
         else if (command == aboutCmd)
             warn ("About", "Samplite Explorer " APP_VERSION "\n\n" + formatSummary()
                              + "\n\n~ marks an estimated BPM, key or tuning.");

@@ -3,6 +3,7 @@
 | Component | Used for | Licence |
 |---|---|---|
 | [JUCE 8.0.4](https://github.com/juce-framework/JUCE) | App framework, audio | AGPL-3.0 or commercial JUCE licence |
+| [Classic Look](https://github.com/asanielofficial/Classic-Look) (commit 43e1ec7) | Themes | MIT |
 | [QM-DSP](https://github.com/c4dm/qm-dsp) (commit e34a3cc) | Key detection, beat tracking | GPL-2.0-or-later |
 | KISS FFT (bundled with QM-DSP) | FFT | BSD-3-Clause |
 

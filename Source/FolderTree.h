@@ -2,7 +2,7 @@
 #pragma once
 #include <functional>
 #include <map>
-#include "ClassicLook.h"
+#include <classic_look/classic_look.h>
 
 struct FolderState
 {

@@ -15,7 +15,7 @@ Then, in this folder:
     cmake -B build -DCMAKE_BUILD_TYPE=Release
     cmake --build build --config Release
 
-The first configure also downloads QM-DSP. The app is under `build/SampliteExplorer_artefacts/`. Tests build as `ExplorerTests`.
+The first configure also downloads QM-DSP and Classic Look. The app is under `build/SampliteExplorer_artefacts/`. Tests build as `ExplorerTests`.
 
 ## Build with GitHub Actions
 
@@ -65,6 +65,9 @@ To build an installer locally, build in `build/` first, then run `bash installer
 - **Themes:** Windows Classic, Luna (XP style) and Aero (7 style), also under **Options > Theme**.
   Each has a light and a dark version: choose **Light** or **Dark** above the theme list, or tick
   **Options > Dark Mode**.
+- **Color:** Default, Teal, Green, Purple, Red, Orange or Graphite recolors highlights, title bars and
+  accents in any theme. Choose it on the Themes tab or under **Options > Color**.
+- The themes come from [Classic Look](https://github.com/asanielofficial/Classic-Look).
 - **Volume** (bottom right): shown in decibels from silent to +6 dB. Drag or use the mouse wheel,
   double-click for 0 dB, or press **Mute**. Levels above 0 dB can distort loud samples.
 - Drag a row out of the window into your DAW, synth or file manager. Files are copied or referenced, never moved.

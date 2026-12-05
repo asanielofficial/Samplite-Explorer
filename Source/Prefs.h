@@ -1,6 +1,6 @@
 // User preferences, stored in the settings file.
 #pragma once
-#include <juce_data_structures/juce_data_structures.h>
+#include <classic_look/classic_look.h>
 
 struct Prefs
 {
@@ -12,6 +12,7 @@ struct Prefs
     int rowHeight = 18;
     juce::String theme { "classic" };
     bool darkMode = false;
+    juce::String colour { "default" };
     // Playback
     bool autoPreview = true, loop = false;
     // Library
@@ -19,6 +20,9 @@ struct Prefs
     // Analysis
     bool analyseBpm = true, analyseKey = true, analyseTuning = true;
     int analyseSeconds = 120;
+
+    classic::ThemeChoice themeChoice() const { return { theme, darkMode, colour }; }
+    void setThemeChoice (const classic::ThemeChoice& c) { theme = c.theme; darkMode = c.darkMode; colour = c.colour; }
 
     // Calls f (name, member) for every setting, so load and save cannot drift apart.
     template <typename Self, typename F>
@@ -31,6 +35,7 @@ struct Prefs
         f ("showFolder", s.showFolder);         f ("estimateMarks", s.showEstimateMarks);
         f ("camelot", s.camelot);               f ("rowHeight", s.rowHeight);
         f ("theme", s.theme);                   f ("darkMode", s.darkMode);
+        f ("colour", s.colour);
         f ("auto", s.autoPreview);
         f ("loop", s.loop);                     f ("subfolders", s.subfolders);
         f ("presets", s.presets);               f ("hiddenFiles", s.hiddenFiles);
