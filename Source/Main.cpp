@@ -644,6 +644,8 @@ private:
     // Rebuilds the visible rows, keeping the selection (or selecting the files given).
     void applyFilter (juce::Array<juce::File> selected = {})
     {
+        const auto started = juce::Time::getMillisecondCounter();
+        filterDirty = false;
         if (selected.isEmpty()) selected = selectedFiles();
         std::set<juce::String> wanted;
         for (auto& f : selected) wanted.insert (f.getFullPathName());
@@ -654,15 +656,23 @@ private:
 
         const int column = table.getHeader().getSortColumnId();
         const bool forwards = table.getHeader().isSortedForwards();
+        const bool numeric = column == lengthCol || column == bpmCol || column == keyCol || column == tuningCol;
+        std::vector<juce::String> keys; // text sort keys, built once rather than on every comparison
+        if (! numeric)
+        {
+            keys.resize (items.size());
+            for (auto i : visible) keys[i] = cellText (items[i], column);
+        }
         std::stable_sort (visible.begin(), visible.end(), [&] (size_t a, size_t b)
         {
-            const auto& x = items[forwards ? a : b];
-            const auto& y = items[forwards ? b : a];
+            if (! forwards) std::swap (a, b);
+            if (! numeric) return keys[a].compareNatural (keys[b]) < 0;
+            const auto& x = items[a];
+            const auto& y = items[b];
             if (column == lengthCol) return x.seconds < y.seconds;
             if (column == bpmCol) return x.bpm < y.bpm;
             if (column == keyCol) return x.key < y.key;
-            if (column == tuningCol) return x.tuning < y.tuning;
-            return cellText (x, column).compareNatural (cellText (y, column)) < 0;
+            return x.tuning < y.tuning;
         });
 
         // Keep the same file selected without replaying it.
@@ -677,6 +687,8 @@ private:
         table.resetAnchor (rows.isEmpty() ? -1 : rows[0]);
         table.repaint();
         updateStatus();
+        lastFilterCost = juce::Time::getMillisecondCounter() - started;
+        lastFilterEnd = juce::Time::getMillisecondCounter();
     }
 
     void updateStatus()
@@ -690,18 +702,20 @@ private:
 
     void timerCallback() override
     {
-        const bool scanning = library.isScanning();
+        const bool scanning = library.isScanning() || library.hasPending();
         auto found = library.drain();
-        if (! found.empty())
-        {
-            for (auto& it : found)
-                if (it.file.existsAsFile() && seen.insert (it.file.getFullPathName()).second)
-                {
-                    addToTree (it.file);
-                    items.push_back (std::move (it));
-                }
+        for (auto& it : found)
+            if (seen.insert (it.file.getFullPathName()).second)
+            {
+                addToTree (it.file);
+                items.push_back (std::move (it));
+                filterDirty = true;
+            }
+        // Rebuilding the list of a large library takes a while, so while results are still arriving
+        // do it at most about once a second, and never more than a third of the time.
+        const auto now = juce::Time::getMillisecondCounter();
+        if (filterDirty && (! scanning || now - lastFilterEnd >= juce::jmax (400u, lastFilterCost * 3)))
             applyFilter();
-        }
         else if (scanning != wasScanning) updateStatus();
         wasScanning = scanning;
         if (transport.isPlaying()) preview.repaint();
@@ -1005,7 +1019,8 @@ private:
     std::set<juce::String> seen;
     juce::StringArray dragFiles;
     juce::File loaded;
-    bool refreshing = false, wasScanning = false, widePath = false;
+    bool refreshing = false, wasScanning = false, widePath = false, filterDirty = false;
+    juce::uint32 lastFilterCost = 0, lastFilterEnd = 0;
 
     juce::MenuBarComponent menu;
     juce::TextButton addButton { "Add Folder..." }, playButton { "Play" }, stopButton { "Stop" };

@@ -90,6 +90,12 @@ int main()
         folder.deleteRecursively();
     }
 
+    {
+        const juce::String nasty ("a\tb\nc\r\\d\\\\ \\t end\\");
+        check (cacheUnescape (cacheEscape (nasty)) == nasty, "cache: fields survive escaping");
+        check (! cacheEscape (nasty).containsAnyOf ("\t\n\r"), "cache: no separators left in a field");
+    }
+
     auto dir = juce::File::createTempFile ("presets");
     dir.createDirectory();
     auto vital = dir.getChildFile ("a.vital");

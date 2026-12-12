@@ -35,11 +35,38 @@ inline juce::String folderPathFromRoot (const juce::File& file, const juce::Arra
     return path;
 }
 
+// Cache fields are separated by tabs and lines by newlines, so those are escaped inside a field.
+inline juce::String cacheEscape (const juce::String& s)
+{
+    return s.replace ("\\", "\\\\").replace ("\t", "\\t").replace ("\n", "\\n").replace ("\r", "\\r");
+}
+
+inline juce::String cacheUnescape (const juce::String& s)
+{
+    if (! s.containsChar ('\\')) return s;
+    juce::String out;
+    for (auto p = s.getCharPointer(); ! p.isEmpty();)
+    {
+        auto c = *p++;
+        if (c != '\\' || p.isEmpty()) { out += c; continue; }
+        const auto e = *p++;
+        juce::juce_wchar decoded = e; // a typed variable: a bare ternary of chars would append a number
+        if (e == 't') decoded = '\t'; else if (e == 'n') decoded = '\n'; else if (e == 'r') decoded = '\r';
+        out += decoded;
+    }
+    return out;
+}
+
 class Library : private juce::Thread
 {
 public:
     Library() : juce::Thread ("scanner") { formats.registerBasicFormats(); }
-    ~Library() override { stopThread (10000); saveCache(); }
+    ~Library() override
+    {
+        stopThread (10000);
+        const juce::ScopedTryLock sl (cacheLock); // a scan thread that had to be killed may still hold it
+        if (sl.isLocked()) saveCache();
+    }
 
     juce::AudioFormatManager formats;
 
@@ -62,30 +89,58 @@ public:
         return dir;
     }
 
+    // The cache is a text file, one line per file with tab-separated fields, so that a library of
+    // hundreds of thousands of files saves and loads in a fraction of a second.
     void loadCache()
     {
-        auto xml = juce::XmlDocument::parse (dataFolder().getChildFile ("cache.xml"));
-        if (xml != nullptr && xml->getIntAttribute ("engine") == engineVersion) // else read the files again
-            for (auto* e : xml->getChildIterator())
+        dataFolder().getChildFile ("cache.xml").deleteFile(); // the slow format of earlier versions
+        const auto text = cacheFile().loadFileAsString();
+        auto p = text.getCharPointer();
+        bool header = true;
+        while (! p.isEmpty())
+        {
+            const auto lineStart = p;
+            while (! p.isEmpty() && *p != '\n') ++p;
+            const auto lineEnd = p;
+            if (! p.isEmpty()) ++p;
+
+            if (header)
             {
-                Item it;
-                it.file = juce::File (e->getStringAttribute ("path"));
-                it.name = e->getStringAttribute ("name");
-                it.type = e->getStringAttribute ("type");
-                it.details = e->getStringAttribute ("details");
-                it.seconds = e->getDoubleAttribute ("seconds");
-                it.bpm = e->getDoubleAttribute ("bpm");
-                it.key = e->getIntAttribute ("key", -1);
-                it.tuning = e->getDoubleAttribute ("tuning");
-                it.isPreset = e->getBoolAttribute ("preset");
-                cache[it.file.getFullPathName()] = { e->getStringAttribute ("stamp"), it };
+                if (juce::String (lineStart, lineEnd) != "SampliteCache\t" + juce::String (engineVersion))
+                    return; // else read the files again
+                header = false;
+                continue;
             }
+            juce::String f[10];
+            int n = 0;
+            for (auto q = lineStart, fieldStart = lineStart;; ++q)
+                if (q == lineEnd || *q == '\t')
+                {
+                    if (n < 10) f[n] = juce::String (fieldStart, q);
+                    ++n;
+                    if (q == lineEnd) break;
+                    fieldStart = q + 1;
+                }
+            if (n != 10) continue;
+
+            Item it;
+            it.file = juce::File (cacheUnescape (f[0]));
+            it.name = cacheUnescape (f[2]);
+            it.type = cacheUnescape (f[3]);
+            it.seconds = f[4].getDoubleValue();
+            it.bpm = f[5].getDoubleValue();
+            it.key = f[6].getIntValue();
+            it.tuning = f[7].getDoubleValue();
+            it.isPreset = f[8] == "1";
+            it.details = cacheUnescape (f[9]);
+            cache[it.file.getFullPathName()] = { cacheUnescape (f[1]), it };
+        }
     }
 
     // Replaces any scan in progress. Results are collected with drain().
     void scan (const juce::Array<juce::File>& folders)
     {
-        stopThread (10000);
+        stopThread (30000);
         {
             const juce::ScopedLock sl (lock);
             pending.clear();
@@ -105,27 +160,37 @@ public:
             if (busy) return; // the running thread will pick it up
             busy = true;
         }
-        stopThread (10000); // let a finishing thread exit
+        stopThread (30000); // let a finishing thread exit
         startThread();
     }
 
     void clearCache()
     {
-        stopThread (10000);
+        stopThread (30000);
         busy = false;
+        const juce::ScopedLock sl (cacheLock);
         cache.clear();
-        dataFolder().getChildFile ("cache.xml").deleteFile();
+        cacheFile().deleteFile();
     }
 
-    std::vector<Item> drain()
+    // Takes up to max results, so one timer tick never has too much to add to the list.
+    std::vector<Item> drain (size_t max = 8000)
     {
         const juce::ScopedLock sl (lock);
         std::vector<Item> out;
-        out.swap (pending);
+        if (pending.size() <= max) { out.swap (pending); return out; }
+        out.assign (std::make_move_iterator (pending.begin()), std::make_move_iterator (pending.begin() + (std::ptrdiff_t) max));
+        pending.erase (pending.begin(), pending.begin() + (std::ptrdiff_t) max);
         return out;
     }
 
     bool isScanning() const { return busy; }
+
+    bool hasPending() const
+    {
+        const juce::ScopedLock sl (lock);
+        return ! pending.empty();
+    }
 
     // Reads one file now, bypassing the cache. Safe to call while a scan runs.
     Item describe (const juce::File& file)
@@ -134,7 +199,7 @@ public:
     }
 
 private:
-    static constexpr int engineVersion = 3; // bump when what is read from files changes
+    static constexpr int engineVersion = 4; // bump when what is read from files changes
     struct Cached { juce::String stamp; Item item; };
     struct Job { juce::File folder; bool force; };
 
@@ -144,37 +209,55 @@ private:
         return options;
     }
 
-    void saveCache() const
+    static juce::File cacheFile() { return dataFolder().getChildFile ("cache.tsv"); }
+
+    // Writes to a temporary file first, so an interrupted save never damages the cache.
+    void saveCache()
     {
-        juce::XmlElement xml ("cache");
-        xml.setAttribute ("engine", engineVersion);
-        for (auto& [path, c] : cache)
+        juce::TemporaryFile temp (cacheFile());
         {
-            auto* e = xml.createNewChildElement ("file");
-            e->setAttribute ("path", path);
-            e->setAttribute ("stamp", c.stamp);
-            e->setAttribute ("name", c.item.name);
-            e->setAttribute ("type", c.item.type);
-            e->setAttribute ("details", c.item.details);
-            e->setAttribute ("seconds", c.item.seconds);
-            e->setAttribute ("bpm", c.item.bpm);
-            e->setAttribute ("key", c.item.key);
-            e->setAttribute ("tuning", c.item.tuning);
-            e->setAttribute ("preset", c.item.isPreset);
+            juce::FileOutputStream out (temp.getFile());
+            if (out.failedToOpen()) return;
+            out.setPosition (0);
+            out.truncate();
+            out << "SampliteCache\t" << engineVersion << "\n";
+            for (auto& [path, c] : cache)
+            {
+                const auto& it = c.item;
+                out << cacheEscape (path) << '\t' << cacheEscape (c.stamp) << '\t' << cacheEscape (it.name) << '\t' << cacheEscape (it.type) << '\t'
+                    << juce::String (it.seconds, 6) << '\t' << juce::String (it.bpm, 3) << '\t' << it.key << '\t'
+                    << juce::String (it.tuning, 3) << '\t' << (it.isPreset ? "1" : "0") << '\t' << cacheEscape (it.details) << '\n';
+            }
+            out.flush();
+            if (out.getStatus().failed()) return;
         }
-        xml.writeTo (dataFolder().getChildFile ("cache.xml"));
+        temp.overwriteTargetFileWithTemporary();
+        dirty = false;
+        lastSave = juce::Time::getMillisecondCounter();
     }
 
     void run() override
     {
-        while (! threadShouldExit())
+        for (;;)
         {
             Job job;
+            bool idle = false;
             {
                 const juce::ScopedLock sl (lock);
-                if (jobs.empty()) { busy = false; return; }
-                job = jobs.front();
-                jobs.pop_front();
+                if (threadShouldExit()) return;
+                idle = jobs.empty();
+                if (! idle) { job = jobs.front(); jobs.pop_front(); }
+            }
+            if (idle)
+            {
+                {
+                    const juce::ScopedLock sl (cacheLock);
+                    if (dirty) saveCache(); // so a crash or a killed app later loses nothing
+                }
+                const juce::ScopedLock sl (lock);
+                if (! jobs.empty()) continue; // queued while saving
+                busy = false;
+                return;
             }
             scanFolder (job, currentOptions());
         }
@@ -196,12 +279,33 @@ private:
             const auto path = file.getFullPathName();
             const auto stamp = juce::String (entry.getFileSize()) + ":"
                              + juce::String (entry.getModificationTime().toMilliseconds());
-            auto found = cache.find (path);
-            if (job.force || found == cache.end() || found->second.stamp != stamp)
-                found = cache.insert_or_assign (path, Cached { stamp, preset ? readPreset (file)
-                                                                            : readSample (file) }).first;
-            const juce::ScopedLock sl (lock);
-            pending.push_back (found->second.item);
+            Item item;
+            bool known = false;
+            if (! job.force)
+            {
+                const juce::ScopedLock sl (cacheLock);
+                auto found = cache.find (path);
+                if (found != cache.end() && found->second.stamp == stamp) { item = found->second.item; known = true; }
+            }
+            if (! known)
+            {
+                item = preset ? readPreset (file) : readSample (file);
+                const juce::ScopedLock sl (cacheLock);
+                cache.insert_or_assign (path, Cached { stamp, item });
+                dirty = true;
+                // Save as we go: a very large first scan must not be lost if the app is closed or crashes.
+                if (juce::Time::getMillisecondCounter() - lastSave > 30000) saveCache();
+            }
+
+            for (;;) // don't run far ahead of the list
+            {
+                {
+                    const juce::ScopedLock sl (lock);
+                    if (pending.size() < 20000) { pending.push_back (std::move (item)); break; }
+                }
+                if (threadShouldExit()) return;
+                wait (20);
+            }
         }
     }
 
@@ -246,5 +350,7 @@ private:
     std::atomic<bool> busy { false };
     std::map<juce::String, Cached> cache; // only touched by the scanner while it runs
     std::vector<Item> pending;
-    juce::CriticalSection lock;
+    juce::CriticalSection lock, cacheLock;
+    bool dirty = false;
+    juce::uint32 lastSave = juce::Time::getMillisecondCounter();
 };
