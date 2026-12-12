@@ -340,7 +340,7 @@ private:
 
     juce::String keyName (int key) const
     {
-        if (! prefs.camelot) return analysis::keyNames()[key];
+        if (! prefs.camelot) return names::keyNames()[key];
         const bool minor = key >= 12;
         const int root = minor ? (key + 3) % 12 : key % 12; // minor keys share the relative major's number
         return juce::String ((root * 7 + 7) % 12 + 1) + (minor ? "A" : "B");
@@ -348,18 +348,17 @@ private:
 
     juce::String cellText (const Item& it, int column) const
     {
-        const juce::String mark (prefs.showEstimateMarks ? "~" : "");
         switch (column)
         {
             case nameCol:   return it.name;
             case typeCol:   return it.type;
             case lengthCol: return it.isPreset || it.seconds <= 0 ? juce::String()
                                  : juce::String (it.seconds, 2) + " s";
-            case bpmCol:    return it.bpm > 0 ? (it.bpmGuessed ? mark : juce::String()) + juce::String (juce::roundToInt (it.bpm))
+            case bpmCol:    return it.bpm > 0 ? juce::String (juce::roundToInt (it.bpm))
                                               : juce::String();
-            case keyCol:    return it.key >= 0 ? (it.keyGuessed ? mark : juce::String()) + keyName (it.key)
+            case keyCol:    return it.key >= 0 ? keyName (it.key)
                                                : juce::String();
-            case tuningCol: return it.tuning > 0 ? (it.tuningGuessed ? mark : juce::String()) + juce::String (juce::roundToInt (it.tuning)) + " Hz"
+            case tuningCol: return it.tuning > 0 ? juce::String (juce::roundToInt (it.tuning)) + " Hz"
                                                   : juce::String();
             case folderCol: return prefs.folderPath ? folderPathFromRoot (it.file, roots)
                                                     : it.file.getParentDirectory().getFileName();
@@ -575,7 +574,7 @@ private:
 
     juce::String formatSummary()
     {
-        juce::String text = "Audio files (preview, BPM, key, tuning):\n";
+        juce::String text = "Audio files (preview; BPM and key from tags or filename):\n";
         for (int i = 0; i < library.formats.getNumKnownFormats(); ++i)
         {
             auto* format = library.formats.getKnownFormat (i);
@@ -728,10 +727,6 @@ private:
         o.subfolders = prefs.subfolders;
         o.presets = prefs.presets;
         o.hiddenFiles = prefs.hiddenFiles;
-        o.bpm = prefs.analyseBpm;
-        o.key = prefs.analyseKey;
-        o.tuning = prefs.analyseTuning;
-        o.seconds = prefs.analyseSeconds;
         return o;
     }
 
@@ -788,7 +783,7 @@ private:
         const auto after = libraryOptions();
         library.setOptions (after);
         if (before.subfolders != after.subfolders || before.presets != after.presets
-             || before.hiddenFiles != after.hiddenFiles || before.analysisTag() != after.analysisTag())
+             || before.hiddenFiles != after.hiddenFiles)
             rescan();
         else
             applyFilter();
@@ -836,7 +831,7 @@ private:
         juce::PopupMenu m;
         m.addSectionHeader (all ? juce::String ("All folders") : folder.getFileName());
         m.addItem (1, all ? "Rescan All" : "Rescan This Folder", ! roots.isEmpty());
-        m.addItem (2, all ? "Re-analyze All" : "Re-analyze This Folder", ! roots.isEmpty());
+        m.addItem (2, all ? "Re-read All" : "Re-read This Folder", ! roots.isEmpty());
         m.addSeparator();
         if (! all)
         {
@@ -990,8 +985,7 @@ private:
         else if (command == loopCmd) loop.triggerClick();
         else if (command == prefsCmd) openPreferences();
         else if (command == aboutCmd)
-            warn ("About", "Samplite Explorer " APP_VERSION "\n\n" + formatSummary()
-                             + "\n\n~ marks an estimated BPM, key or tuning.");
+            warn ("About", "Samplite Explorer " APP_VERSION "\n\n" + formatSummary());
     }
 
     classic::Look& look;

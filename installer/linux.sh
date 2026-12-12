@@ -32,7 +32,7 @@ Architecture: $arch
 Maintainer: Samplite <noreply@example.com>
 Depends: libc6, libstdc++6, libasound2t64 | libasound2, libfreetype6, libfontconfig1, libx11-6, libxext6, libxinerama1, libxrandr2, libxcursor1
 Description: Browser for audio samples and synth presets
- Preview, search and drag out samples, with tempo, key and tuning detection.
+ Preview, search and drag out samples, with tempo, key and tuning shown from tags and filenames.
 CONTROL
 
 dpkg-deb --root-owner-group --build "$root" "dist/samplite-explorer_${version}_${arch}.deb"

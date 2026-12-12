@@ -1,11 +1,10 @@
-// Background folder scanner with an on-disk cache of analysis results.
+// Background folder scanner with an on-disk cache of what it read from each file.
 #pragma once
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <atomic>
 #include <deque>
 #include <map>
-#include "Analysis.h"
-#include "Detect.h"
+#include "Names.h"
 #include "Presets.h"
 
 struct Item
@@ -14,7 +13,7 @@ struct Item
     juce::String name, type, details;
     double seconds = 0, bpm = 0, tuning = 0; // tuning: A4 in Hz
     int key = -1;
-    bool isPreset = false, bpmGuessed = false, keyGuessed = false, tuningGuessed = false;
+    bool isPreset = false;
 };
 
 // The file's folder, starting at the added folder that holds it: "Sample Library/Cool Samples/Bass".
@@ -46,17 +45,7 @@ public:
 
     struct Options
     {
-        bool subfolders = true, presets = true, hiddenFiles = false,
-             bpm = true, key = true, tuning = true;
-        int seconds = 120;
-
-        // Added to the cache stamp, so changed analysis settings re-analyse. Empty for the defaults.
-        juce::String analysisTag() const
-        {
-            if (bpm && key && tuning && seconds == 120) return {};
-            return ":" + juce::String ((int) bpm) + juce::String ((int) key) + juce::String ((int) tuning)
-                     + ":" + juce::String (seconds);
-        }
+        bool subfolders = true, presets = true, hiddenFiles = false;
     };
 
     void setOptions (const Options& o)
@@ -76,7 +65,7 @@ public:
     void loadCache()
     {
         auto xml = juce::XmlDocument::parse (dataFolder().getChildFile ("cache.xml"));
-        if (xml != nullptr && xml->getIntAttribute ("engine") == engineVersion) // else analyse again
+        if (xml != nullptr && xml->getIntAttribute ("engine") == engineVersion) // else read the files again
             for (auto* e : xml->getChildIterator())
             {
                 Item it;
@@ -88,10 +77,7 @@ public:
                 it.bpm = e->getDoubleAttribute ("bpm");
                 it.key = e->getIntAttribute ("key", -1);
                 it.tuning = e->getDoubleAttribute ("tuning");
-                it.tuningGuessed = e->getBoolAttribute ("tuningGuessed");
                 it.isPreset = e->getBoolAttribute ("preset");
-                it.bpmGuessed = e->getBoolAttribute ("bpmGuessed");
-                it.keyGuessed = e->getBoolAttribute ("keyGuessed");
                 cache[it.file.getFullPathName()] = { e->getStringAttribute ("stamp"), it };
             }
     }
@@ -144,11 +130,11 @@ public:
     // Reads one file now, bypassing the cache. Safe to call while a scan runs.
     Item describe (const juce::File& file)
     {
-        return presets::isPresetFile (file) ? readPreset (file) : readSample (file, currentOptions());
+        return presets::isPresetFile (file) ? readPreset (file) : readSample (file);
     }
 
 private:
-    static constexpr int engineVersion = 2; // bump when detection changes
+    static constexpr int engineVersion = 3; // bump when what is read from files changes
     struct Cached { juce::String stamp; Item item; };
     struct Job { juce::File folder; bool force; };
 
@@ -174,10 +160,7 @@ private:
             e->setAttribute ("bpm", c.item.bpm);
             e->setAttribute ("key", c.item.key);
             e->setAttribute ("tuning", c.item.tuning);
-            e->setAttribute ("tuningGuessed", c.item.tuningGuessed);
             e->setAttribute ("preset", c.item.isPreset);
-            e->setAttribute ("bpmGuessed", c.item.bpmGuessed);
-            e->setAttribute ("keyGuessed", c.item.keyGuessed);
         }
         xml.writeTo (dataFolder().getChildFile ("cache.xml"));
     }
@@ -212,12 +195,11 @@ private:
 
             const auto path = file.getFullPathName();
             const auto stamp = juce::String (entry.getFileSize()) + ":"
-                             + juce::String (entry.getModificationTime().toMilliseconds())
-                             + (preset ? juce::String() : o.analysisTag());
+                             + juce::String (entry.getModificationTime().toMilliseconds());
             auto found = cache.find (path);
             if (job.force || found == cache.end() || found->second.stamp != stamp)
                 found = cache.insert_or_assign (path, Cached { stamp, preset ? readPreset (file)
-                                                                            : readSample (file, o) }).first;
+                                                                            : readSample (file) }).first;
             const juce::ScopedLock sl (lock);
             pending.push_back (found->second.item);
         }
@@ -235,52 +217,27 @@ private:
         return it;
     }
 
-    Item readSample (const juce::File& file, const Options& o)
+    Item readSample (const juce::File& file)
     {
         Item it;
         it.file = file;
         it.name = file.getFileName();
         it.type = file.getFileExtension().substring (1).toUpperCase();
         const auto stem = file.getFileNameWithoutExtension();
-        it.bpm = analysis::bpmFromName (stem);
-        it.key = analysis::keyFromName (stem);
-        it.tuning = analysis::tuningFromName (stem);
+        it.tuning = names::tuningFromName (stem);
 
         std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
-        if (reader == nullptr || reader->sampleRate <= 0) { it.details = "Unreadable file\n"; return it; }
-
-        it.seconds = (double) reader->lengthInSamples / reader->sampleRate;
-        it.details << "Sample rate: " << juce::String (reader->sampleRate, 0) << " Hz\n"
-                   << "Channels: " << (int) reader->numChannels << "\n"
-                   << "Bit depth: " << (int) reader->bitsPerSample << "\n";
-
-        // Mixed to mono. Tuning only needs the first 30 seconds.
-        const int n = (int) juce::jmin (reader->lengthInSamples, (juce::int64) (reader->sampleRate * o.seconds));
-        if (n <= 0) return it;
-        juce::AudioBuffer<float> buffer (juce::jmin (2, (int) reader->numChannels), n);
-        reader->read (&buffer, 0, n, 0, true, true);
-        if (buffer.getNumChannels() == 2)
+        if (reader == nullptr || reader->sampleRate <= 0) { it.details = "Unreadable file\n"; }
+        else
         {
-            buffer.addFrom (0, 0, buffer, 1, 0, n);
-            buffer.applyGain (0, 0, n, 0.5f);
+            it.seconds = (double) reader->lengthInSamples / reader->sampleRate;
+            it.details << "Sample rate: " << juce::String (reader->sampleRate, 0) << " Hz\n"
+                       << "Channels: " << (int) reader->numChannels << "\n"
+                       << "Bit depth: " << (int) reader->bitsPerSample << "\n";
+            names::readTags (reader->metadataValues, it.bpm, it.key); // tags first, then the filename
         }
-        auto* mono = buffer.getReadPointer (0);
-        if (o.tuning && it.tuning <= 0) // tuning first: the key detector uses it
-        {
-            it.tuning = analysis::detectTuning (mono, juce::jmin (n, (int) (reader->sampleRate * 30.0)),
-                                                reader->sampleRate);
-            it.tuningGuessed = it.tuning > 0;
-        }
-        if (o.bpm && it.bpm <= 0)
-        {
-            it.bpm = detect::bpm (mono, n, reader->sampleRate);
-            it.bpmGuessed = it.bpm > 0;
-        }
-        if (o.key && it.key < 0 && it.seconds >= 1.0) // short one-shots rarely have a key
-        {
-            it.key = detect::key (mono, n, reader->sampleRate, it.tuning);
-            it.keyGuessed = it.key >= 0;
-        }
+        if (it.bpm <= 0) it.bpm = names::bpmFromName (stem);
+        if (it.key < 0) it.key = names::keyFromName (stem);
         return it;
     }
 

@@ -15,7 +15,7 @@ Then, in this folder:
     cmake -B build -DCMAKE_BUILD_TYPE=Release
     cmake --build build --config Release
 
-The first configure also downloads QM-DSP and Classic Look. The app is under `build/SampliteExplorer_artefacts/`. Tests build as `ExplorerTests`.
+The first configure also downloads Classic Look. The app is under `build/SampliteExplorer_artefacts/`. Tests build as `ExplorerTests`.
 
 ## Build with GitHub Actions
 
@@ -63,9 +63,9 @@ To build an installer locally, build in `build/` first, then run `bash installer
 - The **Folder** column can show the path from the folder you added, such as
   `Sample Library/Cool Samples/Bass`: tick it under **Preferences > View**.
 - **Folder menus:** right-click a folder in the sidebar, or use **Folder Actions**, to rescan or
-  re-analyze just that folder, open it, copy its path, expand or collapse it, or remove it from the library.
-- **Options > Preferences** (Ctrl+, or Cmd+,) has tabs for General, View, Themes, Playback, Library and Analysis.
-- **Themes:** Windows Classic, Luna (XP style) and Aero (7 style), also under **Options > Theme**.
+  re-read just that folder, open it, copy its path, expand or collapse it, or remove it from the library.
+- **Options > Preferences** (Ctrl+, or Cmd+,) has tabs for General, View, Themes, Playback and Library.
+- **Themes:** Bevel (Windows Classic style), Gel (XP style) and Glass (7 style), also under **Options > Theme**.
   Each has a light and a dark version: choose **Light** or **Dark** above the theme list, or tick
   **Options > Dark Mode**.
 - **Color:** Default, Teal, Green, Purple, Red, Orange or Graphite recolors highlights, title bars and
@@ -78,17 +78,16 @@ To build an installer locally, build in `build/` first, then run `bash installer
 
 ## Notes
 
-- **BPM and key** come from the filename if present, otherwise from analysis. A `~` marks an estimate.
-  - Key: Queen Mary key detector (QM-DSP), using the detected tuning. Drums and noise are left blank.
-  - Tempo: files up to 30 s use onset autocorrelation; longer files use the Queen Mary beat tracker.
-  - Estimates can be wrong, including half or double tempo, and relative major/minor.
-- **Tuning** is the A4 reference in Hz (440, 432 and so on), from the filename (`432Hz`) or estimated.
-  Estimates cover about 428 to 453 Hz. Noisy or drum material is usually left blank.
+- **BPM and key** are read from the file's tags, then from the filename. The audio is never analysed.
+  - Tags: WAV tempo (ACID chunk or iXML) and key (iXML `inKey`). Key can be a note name (`Am`, `F# minor`,
+    `Bb`) or Camelot (`8A`). Other formats and tags are not read yet.
+  - Filename: `128bpm` or `128 BPM`, a lone number from 60 to 200, and keys such as `Am`, `F#min` or `Bbmaj`.
+- **Tuning** is the A4 reference in Hz, read from the filename (`432Hz`).
 - **Presets** are listed with metadata only; they are not played (that would require hosting the synth).
   - `.vital`: name, author, style
   - `.fxp`: program name and plugin ID (Serum 1 is recognised)
   - `.fxb`, `.vstpreset`: filename and plugin/class ID
   - `.SerumPreset`: based on an assumed file layout; falls back to the filename
 - **Formats:** WAV, AIFF, FLAC, Ogg and MP3, plus whatever the operating system's codecs add.
-- Settings and the analysis cache live in a `SampliteExplorer` folder in your user application data.
-- Read `THIRD-PARTY.md` before distributing: QM-DSP is GPL and JUCE is AGPL or commercial.
+- Settings and the file cache live in a `SampliteExplorer` folder in your user application data.
+- Read `THIRD-PARTY.md` before distributing: JUCE is AGPL or commercial.

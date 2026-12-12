@@ -112,7 +112,6 @@ public:
         view.choice ("Row size", { "Compact", "Medium", "Large" }, { 18, 22, 26 }, prefs.rowHeight);
         camelot = prefs.camelot ? 1 : 0;
         view.choice ("Key names", { "Musical (A min)", "Camelot (8A)" }, { 0, 1 }, camelot);
-        view.check ("Mark estimated values with ~", prefs.showEstimateMarks);
 
         playback.heading ("Preview");
         playback.check ("Play a sample as soon as it is selected", prefs.autoPreview);
@@ -128,17 +127,10 @@ public:
         libraryPage.check ("Include hidden files", prefs.hiddenFiles);
         libraryPage.note ("The library is rescanned when these change.");
 
-        analysisPage.heading ("Estimate from audio");
-        analysisPage.check ("BPM", prefs.analyseBpm);
-        analysisPage.check ("Key", prefs.analyseKey);
-        analysisPage.check ("Tuning", prefs.analyseTuning);
-        analysisPage.choice ("Analyse up to", { "30 seconds", "60 seconds", "2 minutes" }, { 30, 60, 120 },
-                             prefs.analyseSeconds);
-        analysisPage.note ("Values written in filenames are always read.");
-        analysisPage.heading ("Cache");
+        libraryPage.heading ("Cache");
         auto* clear = new juce::TextButton ("Clear Cache and Rescan");
         clear->onClick = [this] { callbacks.clearCache(); };
-        auto* holder = analysisPage.add (new juce::Component(), 26);
+        auto* holder = libraryPage.add (new juce::Component(), 26);
         holder->addAndMakeVisible (cacheButtons.add (clear));
         clear->setBounds (0, 0, 180, 24);
 
@@ -148,7 +140,6 @@ public:
         tabs.addTab ("Themes", face, &themesPage, false);
         tabs.addTab ("Playback", face, &playback, false);
         tabs.addTab ("Library", face, &libraryPage, false);
-        tabs.addTab ("Analysis", face, &analysisPage, false);
         tabs.setTabBarDepth (24);
         tabs.setOutline (0);
         addAndMakeVisible (tabs);
@@ -197,7 +188,7 @@ private:
     juce::AudioDeviceSelectorComponent audio;
     juce::Viewport audioView;
     juce::OwnedArray<juce::Component> cacheButtons;
-    Page general, view, playback, libraryPage, analysisPage;
+    Page general, view, playback, libraryPage;
     classic::ThemeChoice theme { prefs.themeChoice() }; // edited by the Themes tab
     classic::ThemeTab themesPage { theme, { "kick.wav", "snare.wav", "pad_Am.wav" } };
     juce::TabbedComponent tabs { juce::TabbedButtonBar::TabsAtTop };

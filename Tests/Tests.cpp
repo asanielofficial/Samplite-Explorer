@@ -1,7 +1,6 @@
 #include <cstdio>
 #include <cstring>
 #include "../Source/Library.h"
-#include "../Source/Detect.h"
 #include "../Source/FileActions.h"
 
 static int failures = 0;
@@ -13,7 +12,7 @@ static void check (bool ok, const char* what)
 
 int main()
 {
-    using namespace analysis;
+    using namespace names;
     check (bpmFromName ("drum_loop_128bpm") == 128, "bpm: suffix");
     check (bpmFromName ("Break 92 BPM") == 92, "bpm: separate word");
     check (bpmFromName ("kick_01") == 0, "bpm: index numbers ignored");
@@ -21,83 +20,29 @@ int main()
     check (keyFromName ("bass_F#min_120") == 18, "key: F#min");
     check (keyFromName ("chord Bbmaj") == 10, "key: Bbmaj");
     check (keyFromName ("Dog_bark") == -1, "key: ordinary words ignored");
+    check (tuningFromName ("pad_432Hz") == 432 && tuningFromName ("sub 100hz") == 0, "tuning: from filename");
 
-    const double sr = 44100;
-    for (double bpm : { 90.0, 120.0, 140.0 })
+    check (bpmFromTag ("127.5") == 127.5 && bpmFromTag ("0") == 0 && bpmFromTag ("9000") == 0 && bpmFromTag ("abc") == 0,
+           "tag bpm: plausible values only");
+    check (keyFromTag ("Am") == 21 && keyFromTag ("A minor") == 21 && keyFromTag ("F# min") == 18, "tag key: minor");
+    check (keyFromTag ("C") == 0 && keyFromTag ("Bb") == 10 && keyFromTag ("D major") == 2, "tag key: major");
+    check (keyFromTag ("8A") == 21 && keyFromTag ("8B") == 0 && keyFromTag ("1A") == 20 && keyFromTag ("13A") == -1,
+           "tag key: Camelot");
+    check (keyFromTag ("") == -1 && keyFromTag ("Hello") == -1 && keyFromTag ("H") == -1, "tag key: junk ignored");
+    for (int k = 0; k < 24; ++k) // the Camelot name the app shows must read back as the same key
     {
-        std::vector<float> x ((size_t) (sr * 8), 0.0f);
-        juce::Random random (1);
-        const double step = sr * 60.0 / bpm;
-        for (double start = 0; start < (double) x.size(); start += step)
-            for (int i = 0; i < 2000 && (size_t) start + (size_t) i < x.size(); ++i)
-                x[(size_t) start + (size_t) i] = (random.nextFloat() * 2 - 1) * std::exp (-i / 300.0f);
-        const double got = detectBpm (x.data(), (int) x.size(), sr);
-        std::printf ("      click track %.0f -> %.0f\n", bpm, got);
-        check (std::abs (got - bpm) <= 2, "bpm: detected from click track");
+        const bool minor = k >= 12;
+        const int root = minor ? (k + 3) % 12 : k % 12;
+        check (keyFromTag (juce::String ((root * 7 + 7) % 12 + 1) + (minor ? "A" : "B")) == k, "tag key: Camelot round trip");
     }
-
-    auto chord = [sr] (std::initializer_list<double> notes)
     {
-        std::vector<float> x ((size_t) (sr * 3), 0.0f);
-        for (double f : notes)
-            for (size_t i = 0; i < x.size(); ++i)
-                x[i] += 0.2f * (float) std::sin (juce::MathConstants<double>::twoPi * f * (double) i / sr);
-        return x;
-    };
-    auto c = chord ({ 261.63, 329.63, 392.00 });
-    auto am = chord ({ 220.00, 261.63, 329.63 });
-    auto tone = chord ({ 440.0 });
-    check (detectKey (c.data(), (int) c.size(), sr) == 0, "key: C major triad");
-    check (detectKey (am.data(), (int) am.size(), sr) == 21, "key: A minor triad");
-    check (detectKey (tone.data(), (int) tone.size(), sr) == -1, "key: single tone left blank");
-
-    check (detectBpm (c.data(), (int) c.size(), sr) == 0, "bpm: sustained chord left blank");
-    check (detectBpm (am.data(), (int) am.size(), sr) == 0, "bpm: sustained minor chord left blank");
-
-    check (detect::key (c.data(), (int) c.size(), sr, 440.0) == 0, "qm key: C major triad");
-    check (detect::key (am.data(), (int) am.size(), sr, 440.0) == 21, "qm key: A minor triad");
-    check (detect::key (tone.data(), (int) tone.size(), sr, 440.0) == -1, "qm key: single tone left blank");
-    {
-        auto low = chord ({ 261.63 * 432 / 440, 329.63 * 432 / 440, 392.00 * 432 / 440 });
-        check (detect::key (low.data(), (int) low.size(), sr, 432.0) == 0, "qm key: C major tuned to 432");
+        juce::StringPairArray tags;
+        tags.set ("acid tempo", "98");
+        tags.set ("inKey", "Gm");
+        double bpm = 0; int key = -1;
+        readTags (tags, bpm, key);
+        check (bpm == 98 && key == 19, "tags: ACID tempo and ASWG key");
     }
-    for (double bpm : { 90.0, 128.0, 150.0 }) // 45 s: the long-material path
-    {
-        std::vector<float> x ((size_t) (sr * 45), 0.0f);
-        juce::Random random (1);
-        for (double start = 0; start < (double) x.size(); start += sr * 60.0 / bpm)
-            for (int i = 0; i < 2000 && (size_t) start + (size_t) i < x.size(); ++i)
-                x[(size_t) start + (size_t) i] = (random.nextFloat() * 2 - 1) * std::exp (-i / 300.0f);
-        const double got = detect::qmBpm (x.data(), (int) x.size(), sr);
-        std::printf ("      QM click track %.0f -> %.2f\n", bpm, got);
-        check (std::abs (got - bpm) <= 1.5, "qm bpm: long click track");
-        check (std::abs (detect::bpm (x.data(), (int) x.size(), sr) - bpm) <= 1.5, "bpm: long file");
-    }
-
-    {
-        std::vector<float> hits ((size_t) (sr * 4));
-        juce::Random random (3);
-        for (size_t i = 0; i < hits.size(); ++i)
-            hits[i] = (random.nextFloat() - 0.5f) * std::exp (-(float) (i % 11025) / 1500.0f);
-        check (detect::key (hits.data(), (int) hits.size(), sr, 440.0) == -1, "qm key: noise hits left blank");
-    }
-    check (tuningFromName ("pad_432Hz") == 432, "tuning: from name");
-    check (tuningFromName ("pad 440 Hz") == 440, "tuning: separate unit");
-    check (tuningFromName ("sub_100hz") == 0, "tuning: other frequencies ignored");
-    for (double a4 : { 432.0, 440.0, 446.0 })
-    {
-        const double r = a4 / 440.0;
-        auto t = chord ({ 220.00 * r, 261.63 * r, 329.63 * r });
-        const double got = detectTuning (t.data(), (int) t.size(), sr);
-        std::printf ("      chord at %.0f -> %.2f\n", a4, got);
-        check (std::abs (got - a4) < 1.0, "tuning: detected from chord");
-        auto one = chord ({ a4 });
-        check (std::abs (detectTuning (one.data(), (int) (sr * 0.3), sr) - a4) < 1.0, "tuning: short single note");
-    }
-    std::vector<float> noise ((size_t) (sr * 3));
-    juce::Random rng (7);
-    for (auto& v : noise) v = rng.nextFloat() - 0.5f;
-    check (detectTuning (noise.data(), (int) noise.size(), sr) == 0, "tuning: noise left blank");
 
     {
         const auto base = juce::File::getSpecialLocation (juce::File::tempDirectory);
@@ -110,6 +55,39 @@ int main()
         check (folderPathFromRoot (bass.getChildFile ("a.wav"), { bass, library }) == "Sample Library/Cool Samples/Bass",
                "folder path: outermost of nested folders");
         check (folderPathFromRoot (bass.getChildFile ("a.wav"), {}) == "Bass", "folder path: no added folder");
+    }
+
+    {
+        // A WAV carrying a tempo and key in its tags, with plain names, read back through the library.
+        auto folder = juce::File::createTempFile ("tags");
+        folder.createDirectory();
+        Library library;
+        auto writeWav = [&] (const juce::String& name, const juce::StringPairArray& tags)
+        {
+            auto file = folder.getChildFile (name);
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::OutputStream> out (file.createOutputStream());
+            std::unique_ptr<juce::AudioFormatWriter> writer (wav.createWriterFor (out.get(), 44100.0, 1, 16, tags, 0));
+            if (writer != nullptr)
+            {
+                out.release();
+                juce::AudioBuffer<float> silence (1, 4410);
+                silence.clear();
+                writer->writeFromAudioSampleBuffer (silence, 0, 4410);
+            }
+            return file;
+        };
+        juce::StringPairArray acid;
+        acid.set (juce::WavAudioFormat::acidTempo, "98");
+        acid.set (juce::WavAudioFormat::acidBeats, "4");
+        acid.set (juce::WavAudioFormat::acidDenominator, "4");
+        acid.set (juce::WavAudioFormat::acidNumerator, "4");
+        const auto tagged = library.describe (writeWav ("plain.wav", acid));
+        check (std::abs (tagged.bpm - 98) < 0.01, "library: tempo from WAV tags");
+        const auto named = library.describe (writeWav ("loop_120bpm_Am.wav", {}));
+        check (named.bpm == 120 && named.key == 21, "library: filename used without tags");
+        check (library.describe (writeWav ("both_90bpm.wav", acid)).bpm == 98, "library: tag wins over filename");
+        folder.deleteRecursively();
     }
 
     auto dir = juce::File::createTempFile ("presets");

@@ -8,19 +8,15 @@ struct Prefs
     bool confirmDelete = true, rememberWindow = true, rememberFolder = true;
     // View
     bool showType = true, showLength = true, showBpm = true, showKey = true, showTuning = true,
-         showFolder = true, folderPath = false,
-         showEstimateMarks = true, camelot = false;
+         showFolder = true, folderPath = false, camelot = false;
     int rowHeight = 18;
-    juce::String theme { "classic" };
+    juce::String theme { "bevel" };
     bool darkMode = false;
     juce::String colour { "default" };
     // Playback
     bool autoPreview = true, loop = false;
     // Library
     bool subfolders = true, presets = true, hiddenFiles = false;
-    // Analysis
-    bool analyseBpm = true, analyseKey = true, analyseTuning = true;
-    int analyseSeconds = 120;
 
     classic::ThemeChoice themeChoice() const { return { theme, darkMode, colour }; }
     void setThemeChoice (const classic::ThemeChoice& c) { theme = c.theme; darkMode = c.darkMode; colour = c.colour; }
@@ -34,15 +30,12 @@ struct Prefs
         f ("showLength", s.showLength);         f ("showBpm", s.showBpm);
         f ("showKey", s.showKey);               f ("showTuning", s.showTuning);
         f ("showFolder", s.showFolder);         f ("folderPath", s.folderPath);
-        f ("estimateMarks", s.showEstimateMarks);
         f ("camelot", s.camelot);               f ("rowHeight", s.rowHeight);
         f ("theme", s.theme);                   f ("darkMode", s.darkMode);
         f ("colour", s.colour);
         f ("auto", s.autoPreview);
         f ("loop", s.loop);                     f ("subfolders", s.subfolders);
         f ("presets", s.presets);               f ("hiddenFiles", s.hiddenFiles);
-        f ("analyseBpm", s.analyseBpm);         f ("analyseKey", s.analyseKey);
-        f ("analyseTuning", s.analyseTuning);   f ("analyseSeconds", s.analyseSeconds);
     }
 
     void load (juce::PropertiesFile& file)
@@ -56,7 +49,6 @@ struct Prefs
         };
         forEach (*this, Reader { file });
         rowHeight = juce::jlimit (18, 28, rowHeight);
-        analyseSeconds = juce::jlimit (30, 120, analyseSeconds);
     }
 
     void save (juce::PropertiesFile& file) const
